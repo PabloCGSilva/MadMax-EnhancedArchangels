@@ -32,7 +32,7 @@
 // (hooks two XVM functions and switches on the GUI VM's print flag). Release
 // builds ship with 0.
 #define EA_DEV 0
-#define EA_VERSION "0.9.1-beta2"
+#define EA_VERSION "0.9.2-dev-gastown8"
 
 // ---------------------------------------------------------------- logging --
 static char g_logPath[MAX_PATH] = "EnhancedArchangels.log";
@@ -71,8 +71,9 @@ static GameSignature g_sigs[] = {
     { "xvm_ava_win_print", "48 89 4C 24 08 48 89 54 24 10 4C 89 44 24 18 4C 89 4C 24 20 53 57 48 81 EC 38 04 00 00", false, 0, 0, false },
     { "XvmRaiseException", "48 89 5C 24 08 57 48 83 EC 20 49 8B C0 8B FA 48 8B D9 4D 85 C0 74 ?? 48 81 C1 B0 01 00 00", false, 0, 0, false },
     { "XvmExceptionToString", "83 F9 14 0F 87 ?? ?? ?? ?? 48 8D 15 ?? ?? ?? ?? 48 63 C1 8B 8C 82 ?? ?? ?? ??", false, 0, 0, false },
+    { "NGSONodes::GetRaceTrophyId", "40 56 57 41 54 41 55 41 56 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 60 48 89 6C 24 68 4C 8B F2 4C 8B E1 41 81 F8 4A A7 4B C9", false, 0, 0, false },
 };
-enum { SIG_LOCRAW = 0, SIG_GUIFILL, SIG_GARAGESTATE, SIG_XVMPRINT, SIG_XVMRAISE, SIG_XVMEXCSTR, SIG_COUNT };
+enum { SIG_LOCRAW = 0, SIG_GUIFILL, SIG_GARAGESTATE, SIG_XVMPRINT, SIG_XVMRAISE, SIG_XVMEXCSTR, SIG_RACETROPHYID, SIG_COUNT };
 static uintptr_t g_textStart = 0, g_textEnd = 0;
 
 static bool ScanBytes(const unsigned char* bytes, const bool* wild, int len, GameSignature& sig) {
@@ -168,6 +169,32 @@ static ModText g_texts[] = {
     { "gui_archangel_penitent_stalker_desc",
       "The Penitent Stalker hides her holy shape beneath the colors of the waste. Up on her tall springs she creeps "
       "through dune and scrub, waits in silence, then strikes with the thunder of a Big Chief V8 and a heart full of faith.", 0 },
+    // Stank Gum's war party cars in the vehicle collection (race_trophies.xlsc). Model 001 of each class keeps the
+    // vanilla tag as its trophy id; model 002 gets its own id through the GetRaceTrophyId hook below.
+    { "gastown_light_name", "Tweak Rod", 0 },
+    { "gastown_light_desc",
+      "Tweak Rods roam the Wasteland in small groups looking for scavenging opportunities. "
+      "\"Tweaks, go in and stick 'em with your rods!\" A light vehicle, but tougher than most.", 0 },
+    { "gastown_scutterbug_name", "Scutterbug", 0 },
+    { "gastown_scutterbug_desc",
+      "Scutterbugs roam the Wasteland in small groups looking for scavenging opportunities. They are fast but easy to defeat. "
+      "\"Bugs, creep away and bring me their skin!\"", 0 },
+    { "gastown_medium_name", "Hardbody", 0 },
+    { "gastown_medium_desc",
+      "The Hardbody is a medium-sized assault vehicle unique to Stank Gum's war party. "
+      "\"Crack down Hardbodies, crack every bone! Grind all to dust and scatter them about the Wasteland!\"", 0 },
+    { "gastown_killcart_name", "Killcart", 0 },
+    { "gastown_killcart_desc",
+      "The Killcart is a medium-sized assault vehicle unique to Stank Gum's war party. Fast and deadly, but lightly armored. "
+      "\"Take them to the bloodied deathbed and peel their very eyelids!\"", 0 },
+    { "gastown_heavy_name", "Intruder", 0 },
+    { "gastown_heavy_desc",
+      "The Intruder is a feared heavy assault vehicle unique to Stank Gum's war party. "
+      "\"Intruder, intrude. Force yourself inside and destroy all you see!\"", 0 },
+    { "gastown_processor_name", "Processor", 0 },
+    { "gastown_processor_desc",
+      "The Processor is a feared heavy assault vehicle unique to Stank Gum's war party. It packs a heavy punch, but has no armor. "
+      "\"Processor, mangle them and spit them out.\"", 0 },
 };
 static const int TEXT_COUNT = sizeof(g_texts) / sizeof(g_texts[0]);
 static volatile LONG g_textHits[TEXT_COUNT];
@@ -747,16 +774,58 @@ static int DropzoneArchangelRows() {
 
 // ------------------------------------------------------------- startup --
 // Test switch: MADMAX_MODS_DEFER=1 in the environment, or a file
-// scriptsorce_steam_path.txt, forces the deferred (Steam) startup path on a
+// scripts\force_steam_path.txt, forces the deferred (Steam) startup path on a
 // build whose code is readable at load time.
+static bool g_forcePollOnly = false;
 static bool ForceDefer() {
     char v[8];
     if (GetEnvironmentVariableA("MADMAX_MODS_DEFER", v, sizeof(v)) > 0 && v[0] == '1') return true;
-    char path[MAX_PATH];                             // or a marker file: <game>\scriptsorce_steam_path.txt
+    char path[MAX_PATH];                             // or a marker file: <game>\scripts\force_steam_path.txt
     GetModuleFileNameA(NULL, path, MAX_PATH);
     char* slash = strrchr(path, '\\'); if (slash) slash[1] = 0;
     strcat_s(path, "scripts\\force_steam_path.txt");
-    return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
+    FILE* f = nullptr;
+    if (fopen_s(&f, path, "r") != 0 || !f) return false;
+    char text[8] = { 0 };
+    fread(text, 1, 4, f); fclose(f);
+    g_forcePollOnly = strncmp(text, "poll", 4) == 0;   // "poll": skip the GetStartupInfoW trigger
+    return true;
+}
+
+// Compiled code is full of int3 (CC) padding between functions; encrypted code
+// (Steam's DRM before the game starts) has almost none. Counts CC CC CC CC runs
+// in the first executable section.
+static int TextPaddingRuns() {
+    auto base = (const uint8_t*)GetModuleHandleA(nullptr);
+    auto nt = (const IMAGE_NT_HEADERS*)(base + ((const IMAGE_DOS_HEADER*)base)->e_lfanew);
+    const IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+        if (!(sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE)) continue;
+        const uint8_t* p = base + sec[i].VirtualAddress;
+        size_t n = sec[i].Misc.VirtualSize < 0x1000000 ? sec[i].Misc.VirtualSize : 0x1000000;
+        int runs = 0;
+        for (size_t k = 0; k + 4 <= n; k += 4)
+            if (*(const uint32_t*)(p + k) == 0xCCCCCCCCu) runs++;
+        return runs;
+    }
+    return -1;
+}
+
+// What kind of executable this is: Steam's DRM wraps the game in a ".bind"
+// section; a different build shows a different timestamp and size.
+static void LogExeInfo() {
+    auto base = (const uint8_t*)GetModuleHandleA(nullptr);
+    auto nt = (const IMAGE_NT_HEADERS*)(base + ((const IMAGE_DOS_HEADER*)base)->e_lfanew);
+    char sections[256] = { 0 };
+    const IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+        char name[9] = { 0 }; memcpy(name, sec[i].Name, 8);
+        char item[48]; snprintf(item, sizeof(item), "%s%s(%X)", i ? " " : "", name, (unsigned)sec[i].Misc.VirtualSize);
+        strcat_s(sections, item);
+    }
+    LogLine("executable: timestamp 0x%08X, image size 0x%X, entry +0x%X, sections: %s", (unsigned)nt->FileHeader.TimeDateStamp,
+        (unsigned)nt->OptionalHeader.SizeOfImage, (unsigned)nt->OptionalHeader.AddressOfEntryPoint, sections);
+    LogLine("code padding runs: %d (thousands = readable code; near 0 = still encrypted)", TextPaddingRuns());
 }
 
 static void InstallMod();
@@ -772,13 +841,40 @@ static bool GameCodeReady() {
 
 // The second argument is not part of GetStartupInfoW; mm_sdk-based plugins
 // pass a marker through it to each other, so it is forwarded untouched.
+// Both triggers below install at most once.
+static CRITICAL_SECTION g_installLock;
+static bool TryInstall(const char* how) {
+    EnterCriticalSection(&g_installLock);
+    bool done = g_installed != 0;
+    if (!done && GameCodeReady()) {
+        g_installed = 1;
+        LogLine("game code ready (%s), installing", how);
+        InstallMod();
+        done = true;
+    }
+    LeaveCriticalSection(&g_installLock);
+    return done;
+}
+
 static void WINAPI GetStartupInfoW_hook(LPSTARTUPINFOW info, uintptr_t chain) {
     GetStartupInfoW_orig(info, chain);
-    if (g_installed || !GameCodeReady()) return;
-    if (InterlockedExchange(&g_installed, 1) == 0) {
-        LogLine("game code ready (C runtime startup), installing");
-        InstallMod();
+    if (!g_installed) TryInstall("C runtime startup");
+}
+
+// Fallback for when GetStartupInfoW is never called after this plugin loads
+// (the plugin loader may come in after the game's C runtime startup): look
+// again every 250 ms for up to 3 minutes.
+static DWORD WINAPI WaitForGameCode(LPVOID) {
+    for (int i = 0; i < 720 && !g_installed; i++) {
+        Sleep(250);
+        if (TryInstall("found while waiting")) return 0;
     }
+    if (!g_installed)
+        LogLine("code padding runs now: %d (thousands = the code is readable, so the functions really are not there)", TextPaddingRuns());
+    if (!g_installed)
+        LogLine("gave up after 3 minutes: the game functions were not found. If the executable line above shows no .bind section, "
+                "this is a different game build than the ones supported -- please send this log to the mod author.");
+    return 0;
 }
 
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
@@ -793,7 +889,10 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
     LogLine("Enhanced Archangels %s", EA_VERSION);
     if (!FindText()) { LogLine("no .text section, disabled"); return TRUE; }
     MH_Initialize();
-    if (GameCodeReady() && !ForceDefer()) {
+    InitializeCriticalSection(&g_installLock);
+    LogExeInfo();
+    bool defer = ForceDefer();
+    if (GameCodeReady() && !defer) {
         g_installed = 1;
         InstallMod();
     } else {
@@ -801,12 +900,182 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
         // encrypted while plugins load, so no signature can match yet. The
         // game's C runtime startup calls GetStartupInfoW once the real code is
         // running; install from there (the way gigaHours' mm_sdk does).
-        LPVOID gsi = (LPVOID)GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetStartupInfoW");
-        MH_STATUS c = gsi ? MH_CreateHook(gsi, (LPVOID)GetStartupInfoW_hook, (LPVOID*)&GetStartupInfoW_orig) : MH_ERROR_FUNCTION_NOT_FOUND;
-        MH_STATUS e = (c == MH_OK) ? MH_EnableHook(gsi) : c;
-        LogLine("game code not readable yet (Steam DRM?), installing at game startup: %s", MH_StatusToString(e));
+        MH_STATUS e = MH_ERROR_DISABLED;
+        if (!g_forcePollOnly) {
+            LPVOID gsi = (LPVOID)GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetStartupInfoW");
+            MH_STATUS c = gsi ? MH_CreateHook(gsi, (LPVOID)GetStartupInfoW_hook, (LPVOID*)&GetStartupInfoW_orig) : MH_ERROR_FUNCTION_NOT_FOUND;
+            e = (c == MH_OK) ? MH_EnableHook(gsi) : c;
+        }
+        LogLine("game code not readable yet (Steam DRM?), installing at game startup: %s; also checking again every 250 ms", MH_StatusToString(e));
+        HANDLE th = CreateThread(nullptr, 0, WaitForGameCode, nullptr, 0, nullptr);
+        if (th) CloseHandle(th);
     }
     return TRUE;
+}
+
+// ------------------------------------------------ Stank Gum cars collection --
+// The graph node GetRaceTrophyId (stronghold delivery, collectable prompt) answers the first tag of the vehicle that is a
+// race trophy. Each Gastown class is one spawn type that picks one of two models (spawning/spawn_types: gastown001/002
+// light/medium/heavy) with the same tags, so model 002 cannot be told apart by its tags. During the node call the class
+// tag of a model-002 car is swapped for the 002 trophy id, then restored. CVehicle layout (from the node and from
+// CVehicleModule::GetGameObjectVehicleIdentifier): tags u32* at +0x10, tag count u8 at +0x18, VehicleIdentifier
+// std::string at +0x470; the game object handed to the graph is the CVehicle + 8.
+typedef int (*GetRaceTrophyIdFn)(void* processor, const void* node, uint32_t pin);
+typedef void* (*GetGameObjectFn)(void* processor, const void* node, uint32_t pin);
+typedef bool (*IsTypeFn)(void* object, const uint32_t* classHash);
+static GetRaceTrophyIdFn GetRaceTrophyId_orig = nullptr;
+static GetGameObjectFn GetGraphGameObject = nullptr;
+static uint32_t g_vehicleClassHash = 0;
+// The model of a delivered car comes from the spawn system, not from its tags: user test 2026-10-17, a captured Processor carried the
+// tags FD071103 (the entity's "_02" = armoured variant, NOT model 002) + gastown_medium + common, and CVehicle's +0x470 string was
+// 's000'. CVehicleModule::GetSpawnVehicleIdentifier (0x14051DEB0) asks the vehicle three virtuals (+0x180 uchar, +0x188 uchar,
+// +0x190 char) and passes them to SpawnSystemGetSpawnVehicleIdentifier (0x1404F7690) = the spawn type's VehicleIdentifier
+// ("gastown002heavy"...). The trophy follows the model; the class tag in the car's tag list is replaced by that trophy's id.
+typedef const char* (*SpawnIdentFn)(unsigned char a, unsigned int b, char c);
+typedef uint8_t (*VehU8Fn)(void* self);
+static const uintptr_t A_SpawnVehicleIdent = 0x1404F7690;
+static struct { const char* model; const char* classTag; const char* trophy; uint32_t classHash, trophyHash; volatile LONG logged; } g_model2[] = {
+    { "gastown001light", "gastown_light", "gastown_light", 0, 0, 0 },
+    { "gastown002light", "gastown_light", "gastown_scutterbug", 0, 0, 0 },
+    { "gastown001medium", "gastown_medium", "gastown_medium", 0, 0, 0 },
+    { "gastown002medium", "gastown_medium", "gastown_killcart", 0, 0, 0 },
+    { "gastown001heavy", "gastown_heavy", "gastown_heavy", 0, 0, 0 },
+    { "gastown002heavy", "gastown_heavy", "gastown_processor", 0, 0, 0 },
+};
+static __declspec(thread) bool t_inOwnIdentLookup = false;     // set while this plugin asks the spawn system itself (not counted by the statistics hook)
+static const char* VehicleSpawnIdent(uint8_t* veh) {
+    const uint8_t* f = (const uint8_t*)A_SpawnVehicleIdent;
+    if (!(f[0] == 0x80 && f[1] == 0x3D && f[7] == 0x45 && f[8] == 0x0F && f[9] == 0xB6 && f[10] == 0xC8)) return nullptr;   // not the GOG code
+    void** vt = *(void***)veh;
+    uint8_t a = ((VehU8Fn)vt[0x180 / 8])(veh);
+    uint8_t c = ((VehU8Fn)vt[0x188 / 8])(veh);
+    int8_t b = (int8_t)((VehU8Fn)vt[0x190 / 8])(veh);
+    t_inOwnIdentLookup = true;
+    const char* r = ((SpawnIdentFn)A_SpawnVehicleIdent)(a, (unsigned)(int)b, (char)c);
+    t_inOwnIdentLookup = false;
+    return r;
+}
+
+static volatile LONG g_diagNull, g_diagType, g_diagExc, g_diagSeen;
+static unsigned g_diagKeys[48];
+static uint32_t* Model2TagSlot(void* processor, const void* node, uint32_t* newValue) {
+    __try {
+        uint8_t* obj = (uint8_t*)GetGraphGameObject(processor, node, 0xF239941E);
+        if (!obj) { if (InterlockedIncrement(&g_diagNull) == 1) LogLine("collection: node called without a vehicle object"); return nullptr; }
+        void** vt = *(void***)obj;
+        if (!((IsTypeFn)vt[2])(obj, &g_vehicleClassHash)) { if (InterlockedIncrement(&g_diagType) <= 3) LogLine("collection: node object is not a CVehicle (vtable %p)", (void*)vt); return nullptr; }
+        uint8_t* veh = obj - 8;
+        const char* ident = nullptr;
+        __try { ident = VehicleSpawnIdent(veh); } __except (EXCEPTION_EXECUTE_HANDLER) { ident = nullptr; }
+        uint32_t* tags = *(uint32_t**)(veh + 0x10);
+        int n = *(uint8_t*)(veh + 0x18);
+        {   // once per distinct identifier + tag set
+            char idb[40] = { 0 };
+            __try { if (ident) strncpy_s(idb, sizeof idb, ident, 32); else strcpy_s(idb, "(none)"); } __except (EXCEPTION_EXECUTE_HANDLER) { strcpy_s(idb, "?"); }
+            unsigned key = Jenkins(idb); for (int k = 0; tags && k < n && k < 12; k++) key = key * 31u + tags[k];
+            bool seen = false; LONG cnt = g_diagSeen;
+            for (LONG q = 0; q < cnt && q < 48; q++) if (g_diagKeys[q] == key) seen = true;
+            if (!seen && cnt < 48) {
+                g_diagKeys[cnt] = key; InterlockedIncrement(&g_diagSeen);
+                char tb[160] = { 0 }; int pos = 0;
+                for (int k = 0; tags && k < n && k < 12; k++) pos += sprintf_s(tb + pos, sizeof tb - pos, "%08X ", tags[k]);
+                LogLine("collection: node vehicle spawn identifier '%s', %d tags: %s", idb, n, tb);
+            }
+        }
+        if (!ident || strncmp(ident, "gastown00", 9) != 0) return nullptr;
+        for (auto& m : g_model2) {
+            if (strcmp(ident, m.model) != 0) continue;
+            for (int k = 0; tags && k < n; k++) {
+                bool isClassTag = false;
+                for (auto& q : g_model2) if (tags[k] == q.classHash) isClassTag = true;
+                if (!isClassTag) continue;
+                if (tags[k] == m.trophyHash) return nullptr;                      // already the right id
+                if (InterlockedIncrement(&m.logged) == 1) LogLine("collection: %s delivered/checked as %s", m.model, m.trophy);
+                *newValue = m.trophyHash;
+                return &tags[k];
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { if (InterlockedIncrement(&g_diagExc) <= 3) LogLine("collection: exception while reading the delivered vehicle"); }
+    return nullptr;
+}
+
+static int GetRaceTrophyId_hook(void* processor, const void* node, uint32_t pin) {
+    uint32_t* slot = nullptr; uint32_t value = 0, saved = 0;
+    if (pin == 0xC94BA74A && GetGraphGameObject) slot = Model2TagSlot(processor, node, &value);
+    if (slot) { saved = *slot; *slot = value; }
+    int r = GetRaceTrophyId_orig(processor, node, pin);
+    if (slot) *slot = saved;
+    return r;
+}
+
+// ---- Gastown spawn statistics (2026-10-17: which model/colour does the game spawn?) -------------------------------------------
+// CSpawnedEntityHandler::GetVehicleVariationIndex (0x1404F7140; this, uchar spawn type, uint team) runs once per vehicle spawn: the
+// team index chosen by the requester picks the team of the spawn type's set (for Gastown: team 0 = model 001, team 1 = model 002),
+// the set's counter picks the vehicle inside the team. After the original runs, the spawn identifier is looked up and logged.
+// (gastown5/6 hooked GetVehicleVariationIndex 0x1404F7140: it has no direct caller and never fired, user session 2026-10-18.)
+// CVehicle::GetSpawnModelIdentifier (0x140501A00, this = CVehicle) returns the spawn type's VehicleIdentifier ("gastown002medium"...) from the
+// vehicle's own spawn type / team / variation; HUD, AI and graphs ask it for any car near the player. Each distinct Gastown vehicle object is
+// logged once, with the game time of day, so the colours (001 = purple/pink, 002 = yellow) and the hours they show up at can be counted.
+// time of day: CGameModule::GetTimeOfDay (0x140497680) reads a float at +0x28 of the object in the global at 0x141711BB0 (CWorldTime)
+static float GameTimeOfDay() {
+    __try {
+        const uint8_t* f = (const uint8_t*)0x140497686;
+        if (!(f[0] == 0x48 && f[1] == 0x8B && f[2] == 0x05)) return -1.f;
+        const uint8_t* wt = *(const uint8_t* const*)0x141711BB0;
+        return wt ? *(const float*)(wt + 0x28) : -1.f;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1.f; }
+}
+// gastown5-7 hooked GetVehicleVariationIndex (0x1404F7140) and CVehicle::GetSpawnModelIdentifier (0x140501A00): neither has a caller in
+// normal play, the log stayed empty (user sessions 2026-10-18). The scripts do ask for a car's model: veh_shotgun_anim_loader and the
+// name getter go through CVehicleModule::GetSpawnVehicleIdentifier -> SpawnSystemGetSpawnVehicleIdentifier (0x1404F7690), so that leaf is
+// hooked. A call is logged when its model was last logged more than 20 s ago (the scripts ask repeatedly), with the game time of day:
+// it shows which Gastown models are around the player and at what hour, not how many cars there are.
+typedef const char* (*SpawnIdentFn2)(unsigned char a, unsigned int b, char c);
+static SpawnIdentFn2 SpawnIdent_orig = nullptr;
+static volatile LONG g_spawnLines;
+static volatile LONG g_spawnCalls[7];
+static DWORD g_spawnLast[7];
+static const char* SpawnIdent_hook(unsigned char a, unsigned int b, char c) {
+    const char* id = SpawnIdent_orig(a, b, c);
+    if (t_inOwnIdentLookup) return id;
+    __try {
+        if (id && strncmp(id, "gastown00", 9) == 0) {
+            int slot = 6;
+            for (int k = 0; k < 6; k++) if (strcmp(id, g_model2[k].model) == 0) slot = k;
+            InterlockedIncrement(&g_spawnCalls[slot]);
+            DWORD now = GetTickCount();
+            if (now - g_spawnLast[slot] > 20000 || g_spawnLast[slot] == 0) {
+                g_spawnLast[slot] = now;
+                if (InterlockedIncrement(&g_spawnLines) <= 800)
+                    LogLine("SPAWNSTAT %s around the player (type %u team %u var %d) tod %.2f | calls 001 l/m/h = %ld/%ld/%ld, 002 l/m/h = %ld/%ld/%ld", id,
+                        (unsigned)a, b, (int)c, GameTimeOfDay(), g_spawnCalls[0], g_spawnCalls[2], g_spawnCalls[4], g_spawnCalls[1], g_spawnCalls[3], g_spawnCalls[5]);
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return id;
+}
+static void InstallSpawnStatHook() {
+    const uint8_t* f = (const uint8_t*)A_SpawnVehicleIdent;
+    bool ok = false;
+    __try { ok = f[0] == 0x80 && f[1] == 0x3D && f[7] == 0x45 && f[8] == 0x0F && f[9] == 0xB6 && f[10] == 0xC8; } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    if (!ok) { LogLine("Gastown spawn statistics: not installed (code differs)"); return; }
+    MH_STATUS a = MH_CreateHook((LPVOID)A_SpawnVehicleIdent, (LPVOID)SpawnIdent_hook, (LPVOID*)&SpawnIdent_orig);
+    if (a == MH_OK) a = MH_EnableHook((LPVOID)A_SpawnVehicleIdent);
+    LogLine("Gastown spawn statistics hook (SpawnSystemGetSpawnVehicleIdentifier): %s", MH_StatusToString(a));
+}
+
+static void InstallRaceTrophyHook() {
+    uintptr_t f = g_sigs[SIG_RACETROPHYID].resolved;
+    if (!f || g_sigs[SIG_RACETROPHYID].alreadyHooked) { LogLine("Stank Gum collection hook: not installed (node not found)"); return; }
+    uintptr_t call = f + 0x39;                                       // call NExternalObjectResolvers::GetGameObject
+    if (*(uint8_t*)call != 0xE8) { LogLine("Stank Gum collection hook: unexpected code at +0x39, not installed"); return; }
+    GetGraphGameObject = (GetGameObjectFn)(call + 5 + *(int32_t*)(call + 1));
+    g_vehicleClassHash = Jenkins("CVehicle");
+    for (auto& m : g_model2) { m.classHash = Jenkins(m.classTag); m.trophyHash = Jenkins(m.trophy); }
+    MH_STATUS a = MH_CreateHook((LPVOID)f, (LPVOID)GetRaceTrophyId_hook, (LPVOID*)&GetRaceTrophyId_orig);
+    if (a == MH_OK) a = MH_EnableHook((LPVOID)f);
+    LogLine("Stank Gum collection hook (GetRaceTrophyId at %p): %s", (void*)f, MH_StatusToString(a));
+    InstallSpawnStatHook();
 }
 
 static void InstallMod() {
@@ -829,6 +1098,7 @@ static void InstallMod() {
         return;
     }
     for (int i = 0; i < TEXT_COUNT; i++) g_texts[i].id = Jenkins(g_texts[i].key);
+    InstallRaceTrophyHook();
     {
         uintptr_t site = g_sigs[SIG_GARAGESTATE].resolved;              // mov rax,[rip+disp32]
         g_garageStateVar = (void**)(site + 7 + *(int32_t*)(site + 3));
