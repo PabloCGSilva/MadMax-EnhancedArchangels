@@ -1,13 +1,54 @@
-# Mad Max – Enhanced Archangels (v0.9.1-beta2)
+# Mad Max – Enhanced Archangels (v0.9.2-beta1)
 
-Quatro Archangels novos, um bônus para cada Archangel e correções nas telas
-que nunca esperaram mais de dezesseis.
+Quatro Archangels novos, um bônus para cada Archangel, correções nas telas
+que nunca esperaram mais de dezesseis e, agora, mais nove carros para a sua
+coleção de veículos.
 
 **Isto é um beta.** Faça backup dos seus saves antes de testar.
 
-## Novidades do beta2
+## Novidades da 0.9.2-beta1
 
-* **Correção para Steam.** Na Steam a versão anterior não encontrava nenhuma das funções do jogo: o executável da Steam mantém o código criptografado até o jogo começar (o DRM da Steam), e o mod procurava cedo demais. Agora ele espera o jogo começar antes de procurar. Testado simulando esse início na versão da GOG; quem joga na Steam, por favor mande o `scripts\EnhancedArchangels.log` se algo der errado.
+**Esta versão é só para a GOG.** A Steam ainda não é suportada (veja
+*Requisitos*): não instale na versão da Steam.
+
+### Três carros novos para dirigir
+
+Eles já vêm **desbloqueados** na coleção de veículos: dá para escolher na hora
+na tela *Choose Vehicle* das fortalezas.
+
+* **Grime Reaper.** Um cupê 1951 branco-osso desenterrado da areia, com dois
+  lança-chamas no nariz.
+* **Big Chief Chariot.** A carruagem de corrida do Stank Gum, inteira de novo e
+  pintada para a guerra. Tem side burners e solta **minas** pela traseira:
+  escolha as minas no seletor de armas (elas têm ícone próprio) e use o botão
+  de tiro.
+* **Land Mover.** A fortaleza sobre rodas de sessenta toneladas do Scrotus, a
+  partir da versão dirigível que o próprio jogo tem e não usa. As portas da
+  cabine abrem e fecham quando o Max entra e sai, e ele sai com o caminhão
+  parado.
+
+### A gangue do Stank Gum na coleção
+
+Os seis carros de Gastown podem ser capturados e entregues numa fortaleza como
+qualquer carro da coleção: **Tweak Rod, Scutterbug, Hardbody, Killcart,
+Intruder e Processor**, cada um com nome, descrição e ícone próprios. O jogo
+monta dois modelos de cada classe no mesmo spawn; o mod separa os dois, e cada
+um conta como um carro.
+
+### Correções
+
+* **Dune Vessel Carrier.** Entrar nele cortava para uma tela preta e já punha o
+  Max no banco. Agora ele sobe com a animação inteira, como em qualquer carro.
+* A tela *Choose Vehicle* das Death Runs e o aviso "Built!" mostram certas as
+  imagens dos quatro Archangels novos.
+
+### Correção sobre a Steam
+
+A versão 0.9.1-beta2 dizia que a Steam "deve funcionar". **Nunca funcionou:** o
+executável da Steam não tem a seção `.text`, e o mod se desligava logo no
+início. As funções do jogo que ele usa já foram achadas numa cópia da memória
+do jogo da Steam rodando, mas os dados do jogo da Steam são diferentes dos da
+GOG. Um pacote para a Steam sai depois de testado lá.
 
 ## Os Archangels novos
 
@@ -71,25 +112,39 @@ novo mantém as peças.
 
 ## Requisitos e compatibilidade
 
-* Feito e testado na versão da **GOG**. Steam deve funcionar desde o beta2, mas ainda não foi confirmada: se o mod não
-  encontrar o que precisa no executável, ele se desativa e avisa, e o jogo
-  continua seguro.
+* Feito e testado só na versão da **GOG**. **Ainda não é para a Steam**: os
+  arquivos em `dropzone` são montados com os dados da GOG, e na Steam só a
+  tabela de Archangels já travaria a garagem.
 * Conteúdo *The Ripper*, para três dos Archangels novos.
 * Ele substitui, pela dropzone, a tabela de Archangels
   (`vehicles/archetypes.xlsc`), as telas da garagem e dos Colecionáveis
   (`gui/npc_menu_upgrades2.guixc`, `gui/ingame_collectibles2.guixc`) e a lista
-  de imagens da interface (`gui/texturelist.guistreamertexturelistc`). Outro
-  mod que mude os mesmos arquivos não funciona junto com este.
+  de imagens da interface (`gui/texturelist.guistreamertexturelistc`). Desde a
+  0.9.2 também a coleção de veículos (`vehicles/race_trophies.xlsc`, os ícones
+  e as imagens grandes), o grafo de entrega de veículos das fortalezas
+  (`graphs/open_world/stronghold_vehicle_analyzer.gsrc`), a tela das Death Runs
+  (`gui/npc_menu_death_run_2.guixc`), o HUD do veículo (`gui/hud_base.guixc`), o
+  script do seletor de armas (`scripts/gameobjects/player_weapon_handling.xvmc`)
+  e três contêineres de veículo inteiros em `editor/entities/a00/exported/` (o
+  Grime Reaper em `a00_vehicle_empty_highvalue_mm3020.ee` e a Chariot em
+  `a00_vehicle_empty_scrotus_fueler.ee`, dois contêineres que nenhum arquivo do
+  jogo usa, e o Land Mover num `a00_vehicle_empty_landmover.ee` novo). Outro mod
+  que mude os mesmos arquivos não funciona junto com este.
 * Funciona junto com Enhanced Convoys e Wasteland Storms.
 
 ## Limitações conhecidas
 
-* As imagens dos Archangels novos são recolorações de uma imagem existente (a
-  carroceria Wild Hunt), não imagens dos próprios carros.
+* Na grade da coleção, as imagens dos quatro Archangels novos ficam um pouco
+  mais baixas que as outras.
+* A pintura dos carros novos não suja nem amassa.
+* Na imagem da coleção do Land Mover as rodas traseiras parecem menores do que
+  são (só na imagem: o caminhão no jogo está certo).
 
 ## Agradecimentos
 
 * **Rick Gibbed** pelas ferramentas Gibbed do Mad Max, e **gigaHours** pelo
   fork com o montador e desmontador de scripts XVM usado neste mod.
 * **Tsuda Kageyu** pelo MinHook, **ThirteenAG** pelo Ultimate ASI Loader.
+* **Libau Media** pelo cupê 1951 do qual o Grime Reaper foi feito (CC BY 4.0,
+  veja `THIRD-PARTY-NOTICES.md`).
 * **Avalanche Studios** pelo Mad Max.

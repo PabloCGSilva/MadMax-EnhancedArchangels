@@ -6,6 +6,9 @@
 // FillArchangelGui below).
 // Part 3 (diagnostics): the game's script VM output -- dbgout messages and
 // script exceptions -- copied into this log (see ScriptPrint_hook below).
+// Part 4: the Grime Reaper and Stank Gum's Big Chief Chariot, cars of their
+// own shipped as whole entity containers in the dropzone (see
+// UpdateCached_hook below), unlocked in the vehicle collection, and their texts.
 //
 // The garage asks the string table for "gui_<archangel id>_name" and
 // "gui_<archangel id>_desc" (e.g. gui_archangel_jack_name = "The Jack"). The
@@ -26,13 +29,33 @@
 #include <cstdint>
 #include <cstdarg>
 #include <initializer_list>
+#include <intrin.h>
+#include <cmath>
 #include "MinHook.h"
 
 // EA_DEV 1: also copy the game's script output and script errors into the log
 // (hooks two XVM functions and switches on the GUI VM's print flag). Release
 // builds ship with 0.
 #define EA_DEV 0
-#define EA_VERSION "0.9.2-dev-gastown8"
+// EA_MINEDIAG 1: the Big Chief Chariot's mine layer (Stank Gum's) crashed the game once the car was driven (chariot1/2,
+// 2026-12-15: CDestructibleObjectKeyframed::UpdatePreSim -> ApplyHardKeyFrame on a NULL part). Logs every destructible part load
+// of the Chariot's mine (model instance, physics part) and skips the keyframe update of a destructible whose part is missing
+// instead of crashing. GOG only (dev).
+#define EA_MINEDIAG 0
+// EA_ENTERDIAG 1: logs the vehicle interaction graph at work (conditions, entries, exits, interactions, modifiers, screen fades,
+// a 10 ms sampler of the post-effect fade state; GOG only). Written for the Dune Vessel Carrier's cut entry (cutentry1-6,
+// 2026-12-16); the fix itself is "full vehicle entry" below and does not need it.
+#define EA_ENTERDIAG 0
+// EA_DOORDIAG 1: the Land Mover's left door opens but is not closed after Max gets in from the left (Pablo, landmover5; the game's
+// cars close it, then Max moves to the driver's seat). Logs, for 7 s after each enter graph / exit: the nodes reached and every
+// animation act and modifier any model gets (CAnimatedModel::DoAct / DoActAndModify, CAnimationRuleSystem::DoAction / SetModifier),
+// hashes as hex (named offline). GOG only.
+#define EA_DOORDIAG 0
+// doordiag2 (Pablo, landmover10: the left door is locked and Max mimes opening it, but it does not move; landmover9: it was never
+// locked, it swung free): each door part's state machine (CVehiclePart::SetState 0 locked / 1 opened by the animation through the
+// hinge motor / 2 unlocked free / 3 disconnected, LockPart, UnlockPart) and, from CVehiclePart::UpdatePreSim, its state, flags,
+// hinge angle and limits and the animation's hinge angle, on change. Fixed GOG addresses (timestamp checked).
+#define EA_VERSION "0.9.2-beta1"
 
 // ---------------------------------------------------------------- logging --
 static char g_logPath[MAX_PATH] = "EnhancedArchangels.log";
@@ -72,29 +95,190 @@ static GameSignature g_sigs[] = {
     { "XvmRaiseException", "48 89 5C 24 08 57 48 83 EC 20 49 8B C0 8B FA 48 8B D9 4D 85 C0 74 ?? 48 81 C1 B0 01 00 00", false, 0, 0, false },
     { "XvmExceptionToString", "83 F9 14 0F 87 ?? ?? ?? ?? 48 8D 15 ?? ?? ?? ?? 48 63 C1 8B 8C 82 ?? ?? ?? ??", false, 0, 0, false },
     { "NGSONodes::GetRaceTrophyId", "40 56 57 41 54 41 55 41 56 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 60 48 89 6C 24 68 4C 8B F2 4C 8B E1 41 81 F8 4A A7 4B C9", false, 0, 0, false },
+    // the Steam form (Thunderdome's, checked on a dump of the running Steam game 2026-11-28): reg-reg moves in the other ModRM direction
+    { "CResourceLoader::UpdateResourceIfCached", "48 89 6C 24 18 48 89 74 24 20 57 41 54 41 55 48 83 EC 40 48 8B E9 49 8B F1 45 8B E8 49 8B C9 8B FA 41 81 F8 51 B3 AE D6", false, 0, 0, false },
+    { "  ... its Steam form", "48 89 6C 24 18 48 89 74 24 20 57 41 54 41 55 48 83 EC 40 48 89 CD 4C 89 CE 45 89 C5 4C 89 C9 89 D7 41 81 F8 51 B3 AE D6", false, 0, 0, false },
+    // the vehicle collection's saved state (Steam forms: analysis/steam/steam_forms.py, checked on the 2026-11-26 Steam dump)
+    { "CRaceTrophies::Load", "40 53 55 57 48 83 EC 60 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 38 4C 8B 81 48 01 00 00 48 8B DA 48 8B 91 40 01 00 00 48 8B E9", false, 0, 0, false },
+    { "  ... its Steam form", "53 55 57 48 83 EC 60 48 8B 05 ?? ?? ?? ?? 48 31 E0 48 89 44 24 38 4C 8B 81 48 01 00 00 48 89 D3 48 8B 91 40 01 00 00 48 89 CD", false, 0, 0, false },
+    { "CRaceTrophies::Reset", "48 8B 51 58 4C 8B 41 60 49 3B D0 74 ?? 0F 1F 00 48 8B 42 18 48 8B 4A 20 48 3B C1 74 ?? 0F 1F 00 C7 40 2C 00 00 00 00", false, 0, 0, false },
+    { "  ... its Steam form", "48 8B 51 58 4C 8B 41 60 4C 39 C2 74 ?? 48 8B 42 18 48 8B 4A 20 48 39 C8 74 ?? C7 40 2C 00 00 00 00", false, 0, 0, false },
+    { "CRaceTrophies::EnableRaceTrophy", "4C 8B 41 58 4C 8B 51 60 4C 8B DA 4D 3B C2 74 ?? 49 8B 40 18 4D 8B 48 20 49 3B C1 74 ?? 41 8B 13 39 10 74 ?? 48 83 C0 38 49 3B C1 75 ?? 49 83 C0 38 EB ?? 48 85 C0 74 ?? C6 40 2F 01 C6 41 54 01", false, 0, 0, false },
+    { "  ... its Steam form", "4C 8B 41 58 4C 8B 51 60 49 89 D3 4D 39 D0 74 ?? 49 8B 40 18 4D 8B 48 20 4C 39 C8 74 ?? 41 8B 13 39 10 74 ?? 48 83 C0 38 4C 39 C8 75 ?? 49 83 C0 38 EB ?? ?? 48 85 C0 74 ?? C6 40 2F 01 C6 41 54 01", false, 0, 0, false },
+    // the Chariot mines' collisions (IPfxInstance::CreateResource) and the mine diagnostics (EA_MINEDIAG), GOG forms
+    { "CDestructibleObject::LoadPart", "40 55 53 56 57 41 54 41 55 41 56 48 8D 6C 24 E9 48 81 EC C0 00 00 00 48 C7 45 97 FE FF FF FF 48 8B 05 ?? ?? ?? ?? 48 33", false, 0, 0, false },
+    { "CModelInstanceManager::CreateInstance", "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 30 41 0F B6 F9 44 8B 4C 24 78 49 8B F0 44 8B 44 24 68 48 8B E9", false, 0, 0, false },
+    { "CDestructionPartManager::LoadPart", "48 8B C4 55 56 57 41 54 41 55 41 56 41 57 48 8D 68 A1 48 81 EC E0 00 00 00 48 C7 45 CF FE FF FF FF 48 89 58 18 0F 29 70", false, 0, 0, false },
+    { "CDestructibleObjectKeyframed::UpdatePreSim", "40 55 56 57 48 8D 6C 24 E0 48 81 EC 20 01 00 00 48 C7 45 80 FE FF FF FF 48 89 9C 24 50 01 00 00 48 8B 05 ?? ?? ?? ?? 48", false, 0, 0, false },
+    { "CPfxFactory::Create", "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 98 FE FF FF 48 81 EC 68 02 00 00 48 C7 45 D0 FE FF FF FF", false, 0, 0, false },
+    { "hkpEntity::activate", "40 53 48 83 EC 20 48 8B 91 28 01 00 00 48 8B D9 48 85 D2 74 13 0F B6 42 32", false, 0, 0, false },
+    { "IPfxInstance::CreateResource", "40 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 30 FF FF FF 48 81 EC D0 01 00 00 48 C7 45 F0 FE FF FF FF", false, 0, 0, false },
+    { "NModelSystem::CModel::CreateResource", "48 89 5C 24 10 57 48 83 EC 50 33 DB 48 8B F9 48 8B 0D ?? ?? ?? ?? 89 5C 24 30 48 85 C9 0F 84 ?? ?? ?? ?? 8B 84 24 88 00 00 00 4C 8B C2", false, 0, 0, false },
+    { "NModelSystem::CModelManager::GetModel", "48 8B C4 55 53 56 57 48 8D A8 D8 FB FF FF 48 81 EC 08 05 00 00 48 C7 85 E8 00 00 00 FE FF FF FF 0F 29 70 C8 0F 29 78 B8 44 0F 29 40 A8", false, 0, 0, false },
+    // the enter/exit diagnostics (EA_ENTERDIAG), GOG forms
+    { "CInteractionGraphEntry::EvaluateConditions", "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B F2 4C 8B C2 48 8B F9", false, 0, 0, false },
+    { "CInteractionClearPathCondition::Evaluate", "48 8B C4 55 56 57 41 54 41 55 41 56 41 57 48 8D A8 E8 FB FF FF 48 81 EC E0 04 00 00 48 C7 85 98 00 00 00 FE FF FF FF", false, 0, 0, false },
+    { "CInteractionScriptCondition::Evaluate", "48 8B C4 55 48 8D 68 A1 48 81 EC 90 00 00 00 48 C7 45 07 FE FF FF FF 48 89 58 10", false, 0, 0, false },
+    { "CInteractionUserProxy::EnterGraph", "48 89 5C 24 10 57 48 83 EC 20 48 8B D9 48 89 51 30 C6 81 85 02 00 00 00", false, 0, 0, false },
+    { "CInteraction::ActivateComponents", "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 20 33 F6", false, 0, 0, false },
+    { "CInteractionUserProxy::EnterExit", "48 89 5C 24 10 57 48 83 EC 20 48 83 79 30 00 48 8B FA 48 8B D9 75 ?? 48 83 79 28 00", false, 0, 0, false },
+    { "CInteractionUserProxy::EnterNode", "48 89 5C 24 10 57 48 83 EC 20 4C 8B 41 18 48 8B FA 48 8B D9 4D 85 C0 74 ??", false, 0, 0, false },
+    // the full vehicle entry (CAnimationRuleSystem::SetModifier, CInteractionGraph::RegisterTraversalEvents), GOG forms
+    { "CAnimationRuleSystem::SetModifier", "40 53 48 83 EC 20 48 83 C1 10 41 8B D8 E8 ?? ?? ?? ?? 8B CB BA 01 00 00 00", false, 0, 0, false },
+    { "CPostEffectsManager::SetFadeOut", "41 8B 00 89 81 6C 02 00 00 41 8B 40 04 89 81 70 02 00 00 41 8B 40 08 66 C7 81 4E 02 00 00 00 01", false, 0, 0, false },
+    { "CPostEffectsManager::SetWorldFadeOut", "41 8B 00 89 81 5C 02 00 00 41 8B 40 04 89 81 60 02 00 00 41 8B 40 08 66 C7 81 4C 02 00 00 00 01", false, 0, 0, false },
+    { "CPostEffectsManager::SetFadeIn", "41 8B 00 89 81 6C 02 00 00 41 8B 40 04 89 81 70 02 00 00 41 8B 40 08 66 C7 81 4E 02 00 00 01 00", false, 0, 0, false },
+    { "CPostEffectsManager::SetWorldFadeIn", "41 8B 00 89 81 5C 02 00 00 41 8B 40 04 89 81 60 02 00 00 41 8B 40 08 66 C7 81 4C 02 00 00 01 00", false, 0, 0, false },
+    { "CSpecialEffects::HandleFadeEffectMessage", "48 83 EC 38 F3 0F 10 41 1C F3 0F 10 49 20 F3 0F 11 44 24 20 F3 0F 10 41 24", false, 0, 0, false },
+    { "CInteractionGraph::RegisterTraversalEvents", "4C 89 44 24 18 57 48 83 EC 60 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 70", false, 0, 0, false },
+    // the door diagnostics (EA_DOORDIAG), GOG forms
+    { "CAnimatedModel::DoAct(act, x)", "40 55 56 57 48 81 EC E0 01 00 00 48 C7 44 24 38 FE FF FF FF 48 89 9C 24 18 02 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 D0 01 00 00 49 8B E8 48 8B F2 48 8B D9", false, 0, 0, false },
+    { "CAnimatedModel::DoAct(act)", "40 55 56 57 48 81 EC F0 01 00 00 48 C7 44 24 40 FE FF FF FF 48 89 9C 24 20 02 00 00", false, 0, 0, false },
+    { "CAnimatedModel::DoActAndModify(a, b, c)", "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 49 8B E9 49 8B D8", false, 0, 0, false },
+    { "CAnimatedModel::DoActAndModify(a, b)", "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 49 8B F0 48 8B D9 E8 ?? ?? ?? ??", false, 0, 0, false },
+    { "CAnimationRuleSystem::DoAction", "48 89 5C 24 08 57 48 83 EC 20 48 8B F9 48 8B 49 40 48 8B DA E8 ?? ?? ?? ?? 48 8B 4F 40 48 8B D3 E8 ?? ?? ?? ?? 84 C0 74 ?? 48 8B 4F 40 E8 ?? ?? ?? ?? B0 01 48 8B 5C 24 30 48 83 C4 20 5F C3 32 C0", false, 0, 0, false },
+    { "NDeployWreckingBall::ReleaseWreckingBall", "48 8B C4 55 57 41 54 41 55 41 56 48 8D 68 C8 48 81 EC 10 01 00 00 48 C7 45 90 FE FF FF FF 48 89 58 18 48 89 70 20 0F 29", false, 0, 0, false },
 };
-enum { SIG_LOCRAW = 0, SIG_GUIFILL, SIG_GARAGESTATE, SIG_XVMPRINT, SIG_XVMRAISE, SIG_XVMEXCSTR, SIG_RACETROPHYID, SIG_COUNT };
-static uintptr_t g_textStart = 0, g_textEnd = 0;
-
-static bool ScanBytes(const unsigned char* bytes, const bool* wild, int len, GameSignature& sig) {
-    sig.matches = 0; sig.resolved = 0;
-    for (const unsigned char* p = (const unsigned char*)g_textStart, *end = (const unsigned char*)g_textEnd - len; p <= end; p++) {
-        if (!wild[0] && p[0] != bytes[0]) continue;
-        int i = 1;
-        for (; i < len; i++) if (!wild[i] && p[i] != bytes[i]) break;
-        if (i == len) { if (++sig.matches == 1) sig.resolved = (uintptr_t)p; else break; }
+enum { SIG_LOCRAW = 0, SIG_GUIFILL, SIG_GARAGESTATE, SIG_XVMPRINT, SIG_XVMRAISE, SIG_XVMEXCSTR, SIG_RACETROPHYID, SIG_UPDATECACHED,
+       SIG_UPDATECACHED_STEAM, SIG_TROPHYLOAD, SIG_TROPHYLOAD_STEAM, SIG_TROPHYRESET, SIG_TROPHYRESET_STEAM, SIG_ENABLETROPHY,
+       SIG_ENABLETROPHY_STEAM, SIG_DESTRLOADPART, SIG_CREATEINSTANCE, SIG_DPMLOADPART, SIG_KFPRESIM, SIG_PFXCREATE, SIG_HKACTIVATE, SIG_PFXRESOURCE, SIG_MODELRESOURCE, SIG_GETMODEL, SIG_ENTRYEVAL, SIG_CLEARPATHEVAL, SIG_SCRIPTCONDEVAL, SIG_ENTERGRAPH, SIG_ACTIVATECOMP,
+       SIG_ENTEREXIT, SIG_ENTERNODE, SIG_RULESETMOD, SIG_FADEOUT, SIG_WORLDFADEOUT, SIG_FADEIN, SIG_WORLDFADEIN, SIG_FADEEFFECT, SIG_TRAVERSALEVENTS, SIG_DOACT2, SIG_DOACT1, SIG_DOACTMOD3, SIG_DOACTMOD2, SIG_DOACTION, SIG_RELEASEBALL, SIG_COUNT };
+// Diagnostic signatures: looked for only in the builds that use them.
+static bool IsDiagSig(int i) {
+    switch (i) {
+    case SIG_DESTRLOADPART: case SIG_CREATEINSTANCE: case SIG_DPMLOADPART: case SIG_KFPRESIM: case SIG_PFXCREATE: case SIG_HKACTIVATE:
+    case SIG_GETMODEL: case SIG_RELEASEBALL: return !EA_MINEDIAG;
+    case SIG_ENTRYEVAL: case SIG_CLEARPATHEVAL: case SIG_SCRIPTCONDEVAL: case SIG_ACTIVATECOMP: case SIG_ENTEREXIT:
+    case SIG_FADEOUT: case SIG_WORLDFADEOUT: case SIG_FADEIN: case SIG_WORLDFADEIN: case SIG_FADEEFFECT: return !EA_ENTERDIAG;
+    case SIG_ENTERGRAPH: case SIG_ENTERNODE: return !EA_ENTERDIAG && !EA_DOORDIAG;
+    case SIG_DOACT2: case SIG_DOACT1: case SIG_DOACTMOD3: case SIG_DOACTMOD2: case SIG_DOACTION: return !EA_DOORDIAG;
+    case SIG_XVMPRINT: case SIG_XVMRAISE: case SIG_XVMEXCSTR: return !EA_DEV;
+    default: return false;
     }
-    return sig.matches == 1;
 }
 
-static bool ScanPattern(GameSignature& sig) {
-    unsigned char bytes[128]; bool wild[128]; int len = 0;
-    for (const char* c = sig.pattern; *c && len < 128; ) {
+// The Steam build (exe timestamp 0x5628A448) runs its code from the protector's sections, re-encoded: register-to-register
+// instructions in the other ModRM direction (GOG `48 8B CB` mov rcx,rbx = Steam `48 89 D9`), no empty REX on prologue pushes,
+// some constants hidden behind two instructions, a few junk bytes after jumps (analysis/steam/steam_forms.py rules). These are
+// the Steam forms of the GOG patterns, each checked to match once on a dump of the running Steam game (2026-11-26 dump,
+// 2026-12-17); tried when the GOG form is not found. The older "... its Steam form" rows above work the same way.
+static const struct { int sig; const char* pattern; } g_steamForms[] = {
+    { SIG_LOCRAW, "53 48 83 EC 30 4C 8B 41 28 89 D3 49 8B 40 08 80 78 49 00 75 ?? 39 50 18" },
+    { SIG_GUIFILL, "48 89 E0 55 56 57 41 54 41 55 41 56 41 57 48 8D A8 38 FC FF FF 48 81 EC 90 04 00 00" },
+    { SIG_RACETROPHYID, "56 57 41 54 41 55 41 56 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 60 48 89 6C 24 68 49 89 D6 49 89 CC 41 81 F8 4A A7 4B C9" },
+    { SIG_PFXRESOURCE, "55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 30 FF FF FF 48 81 EC D0 01 00 00 48 C7 45 F0 FE FF FF FF" },
+    { SIG_MODELRESOURCE, "48 89 5C 24 10 57 48 83 EC 50 31 DB 48 89 CF 48 8B 0D ?? ?? ?? ?? 89 5C 24 30 48 85 C9 0F 84 ?? ?? ?? ?? 8B 84 24 88 00 00 00 49 89 D0" },
+    { SIG_RULESETMOD, "53 48 83 EC 20 48 83 C1 10 44 89 C3 E8 ?? ?? ?? ?? 89 D9 ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? D3 E2 09 10 48 83 C4 20 5B C3" },
+};
+static const unsigned STEAM_EXE_TIMESTAMP = 0x5628A448u;
+static bool g_steamFormsAllowed = false;    // scripts\steam_try.txt (see DllMain)
+static const char* SteamFormOf(int sig) {
+    if (!g_steamFormsAllowed) return nullptr;
+    for (auto& f : g_steamForms) if (f.sig == sig) return f.pattern;
+    return nullptr;
+}
+
+// Where the game's code is: .text on GOG. The Steam build has no .text: its protector renames every section and runs the
+// code from them once decrypted (the dump: game code in .xpdata, more int3-padded code in .bss); there, every section of
+// 1 MB or more whose first 16 MB hold thousands of int3 runs is scanned.
+static uintptr_t g_scanStart[4], g_scanEnd[4];
+static int g_scanRegions = 0;
+static bool g_hasText = false;
+
+static bool RangeReadable(uintptr_t p, size_t n) {
+    uintptr_t end = p + n;
+    while (p < end) {
+        MEMORY_BASIC_INFORMATION mbi;
+        if (!VirtualQuery((LPCVOID)p, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT) return false;
+        if (!(mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
+            || (mbi.Protect & PAGE_GUARD)) return false;
+        p = (uintptr_t)mbi.BaseAddress + mbi.RegionSize;
+    }
+    return true;
+}
+
+static int SectionPaddingRuns(uintptr_t base, const IMAGE_SECTION_HEADER* sec) {
+    size_t n = sec->Misc.VirtualSize < 0x1000000 ? sec->Misc.VirtualSize : 0x1000000;
+    if (!RangeReadable(base + sec->VirtualAddress, n)) return -1;
+    const uint8_t* p = (const uint8_t*)(base + sec->VirtualAddress);
+    int runs = 0;
+    __try {
+        for (size_t k = 0; k + 4 <= n; k += 4)
+            if (*(const uint32_t*)(p + k) == 0xCCCCCCCCu) runs++;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+    return runs;
+}
+
+static bool FindCodeRegions() {
+    uintptr_t base = (uintptr_t)GetModuleHandleA(NULL);
+    const IMAGE_NT_HEADERS64* nt = (const IMAGE_NT_HEADERS64*)(base + ((const IMAGE_DOS_HEADER*)base)->e_lfanew);
+    const IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
+    g_scanRegions = 0; g_hasText = false;
+    for (unsigned i = 0; i < nt->FileHeader.NumberOfSections; i++)
+        if (memcmp(sec[i].Name, ".text", 5) == 0) {
+            g_scanStart[0] = base + sec[i].VirtualAddress; g_scanEnd[0] = g_scanStart[0] + sec[i].Misc.VirtualSize;
+            g_scanRegions = 1; g_hasText = true;
+            return true;
+        }
+    for (unsigned i = 0; i < nt->FileHeader.NumberOfSections && g_scanRegions < 4; i++) {
+        if (sec[i].Misc.VirtualSize < 0x100000 || SectionPaddingRuns(base, sec + i) < 1000) continue;
+        if (!RangeReadable(base + sec[i].VirtualAddress, sec[i].Misc.VirtualSize)) continue;
+        g_scanStart[g_scanRegions] = base + sec[i].VirtualAddress;
+        g_scanEnd[g_scanRegions] = g_scanStart[g_scanRegions] + sec[i].Misc.VirtualSize;
+        g_scanRegions++;
+    }
+    return g_scanRegions > 0;
+}
+
+static int ParsePattern(const char* pattern, unsigned char* bytes, bool* wild, int cap) {
+    int len = 0;
+    for (const char* c = pattern; *c && len < cap; ) {
         while (*c == ' ') c++;
         if (!*c) break;
         if (c[0] == '?') { wild[len] = true; bytes[len] = 0; len++; c += 2; continue; }
         unsigned int v = 0; sscanf_s(c, "%2x", &v); bytes[len] = (unsigned char)v; wild[len] = false; len++; c += 2;
     }
+    return len;
+}
+
+// Every match of a pattern in the code regions, up to `cap` (the count goes on past it).
+static int ScanAll(const unsigned char* bytes, const bool* wild, int len, uintptr_t* out, int cap) {
+    int n = 0;
+    for (int r = 0; r < g_scanRegions; r++) {
+        const unsigned char* p = (const unsigned char*)g_scanStart[r];
+        const unsigned char* end = (const unsigned char*)g_scanEnd[r] - len;
+        __try {
+            while (p <= end) {
+                if (!wild[0]) {
+                    p = (const unsigned char*)memchr(p, bytes[0], (size_t)(end - p) + 1);
+                    if (!p) break;
+                }
+                int i = 1;
+                for (; i < len; i++) if (!wild[i] && p[i] != bytes[i]) break;
+                if (i == len) { if (n < cap) out[n] = (uintptr_t)p; if (++n > cap) return n; }
+                p++;
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    }
+    return n;
+}
+
+static int ScanAllPattern(const char* pattern, uintptr_t* out, int cap) {
+    unsigned char bytes[256]; bool wild[256];
+    int len = ParsePattern(pattern, bytes, wild, 256);
+    return ScanAll(bytes, wild, len, out, cap);
+}
+
+static bool ScanBytes(const unsigned char* bytes, const bool* wild, int len, GameSignature& sig) {
+    uintptr_t hit = 0;
+    sig.matches = ScanAll(bytes, wild, len, &hit, 1);
+    sig.resolved = sig.matches == 1 ? hit : 0;
+    return sig.matches == 1;
+}
+
+static bool ScanPatternText(GameSignature& sig, const char* pattern) {
+    unsigned char bytes[128]; bool wild[128]; int len = 0;
+    len = ParsePattern(pattern, bytes, wild, 128);
     sig.alreadyHooked = false;
     if (ScanBytes(bytes, wild, len, sig)) return true;
     if (sig.matches != 0 || len < 12) return false;
@@ -105,13 +289,11 @@ static bool ScanPattern(GameSignature& sig) {
     return true;
 }
 
-static bool FindText() {
-    uintptr_t base = (uintptr_t)GetModuleHandleA(NULL);
-    const IMAGE_NT_HEADERS64* nt = (const IMAGE_NT_HEADERS64*)(base + ((const IMAGE_DOS_HEADER*)base)->e_lfanew);
-    const IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
-    for (unsigned i = 0; i < nt->FileHeader.NumberOfSections; i++, sec++)
-        if (memcmp(sec->Name, ".text", 5) == 0) { g_textStart = base + sec->VirtualAddress; g_textEnd = g_textStart + sec->Misc.VirtualSize; return true; }
-    return false;
+// GOG form first, then the Steam form when there is one and the GOG form matched nothing.
+static bool g_sigSteamForm[SIG_COUNT];
+static bool ScanPattern(GameSignature& sig, const char* steamForm) {
+    if (ScanPatternText(sig, sig.pattern) || sig.matches || !steamForm) return sig.matches == 1;
+    return ScanPatternText(sig, steamForm);
 }
 
 // Jenkins lookup3 hashlittle, seed 0 -- the engine's string hash.
@@ -168,7 +350,7 @@ static ModText g_texts[] = {
     { "gui_archangel_penitent_stalker_name", "Penitent Stalker", 0 },
     { "gui_archangel_penitent_stalker_desc",
       "The Penitent Stalker hides her holy shape beneath the colors of the waste. Up on her tall springs she creeps "
-      "through dune and scrub, waits in silence, then strikes with the thunder of a Big Chief V8 and a heart full of faith.", 0 },
+      "through dune and scrub, waits in silence, then strikes like thunder with a heart full of faith.", 0 },
     // Stank Gum's war party cars in the vehicle collection (race_trophies.xlsc). Model 001 of each class keeps the
     // vanilla tag as its trophy id; model 002 gets its own id through the GetRaceTrophyId hook below.
     { "gastown_light_name", "Tweak Rod", 0 },
@@ -195,6 +377,21 @@ static ModText g_texts[] = {
     { "gastown_processor_desc",
       "The Processor is a feared heavy assault vehicle unique to Stank Gum's war party. It packs a heavy punch, but has no armor. "
       "\"Processor, mangle them and spit them out.\"", 0 },
+    // The Grime Reaper in the vehicle collection (race_trophies.xlsc row grime_reaper).
+    { "grime_reaper_name", "Grime Reaper", 0 },
+    { "grime_reaper_desc",
+      "A bone-white relic of the old world, dug out of the sand and fitted for the end of it. Twin burners in its nose spit "
+      "fire at whatever stands in its way. They say it smells of grave dust and guzzoline.", 0 },
+    // Stank Gum's own car, whole, in the vehicle collection (row big_chief_chariot); the crashed one stays the game's.
+    { "big_chief_chariot_name", "Big Chief Chariot", 0 },
+    { "big_chief_chariot_desc",
+      "The chariot Stank Gum rode into the Gastown races, whole again and painted for war. Fire spits from its flanks and "
+      "mines roll off its tail for whoever dares to follow.", 0 },
+    // Scrotus's Land Mover in the vehicle collection (row land_mover), from the game's own drivable debug spawn.
+    { "land_mover_name", "Land Mover", 0 },
+    { "land_mover_desc",
+      "Scrotus's rolling fortress: sixty tons of iron, plough and tanks, a throne on top and a car for a hood ornament. "
+      "Nothing on the road is too heavy to push aside.", 0 },
 };
 static const int TEXT_COUNT = sizeof(g_texts) / sizeof(g_texts[0]);
 static volatile LONG g_textHits[TEXT_COUNT];
@@ -267,20 +464,27 @@ static void FillArchangelGui(uint8_t* gui) {
     *(uint8_t**)(gui + 0x3718) = *(void**)(gs + 0xB70) ? gs + 0xB80 : nullptr;
 }
 
-// Offsets from the g_GarageState load (0x1402723A2) in the GOG build.
-static const int FILL_START = 0x3C, FILL_CALL = 0xB3, FILL_END = 0xC7;
+// Offsets from the g_GarageState load (0x1402723A2) in the GOG build. The call to SetArchetypeGuiData (followed by inc edi) and
+// the loop's end (jl back, then mov rcx,[rip+x]) are looked for: GOG +0xB3 / +0xC7, Steam +0xBE / +0xD2.
+static const int FILL_START = 0x3C;
+static const int FILL_MAX = 0x100;
+static int FILL_CALL = 0, FILL_END = 0;
 
 static bool InstallGuiFillPatch(uintptr_t site) {
     static const uint8_t countWrite[] = { 0x41, 0x88, 0x94, 0x24, 0x09, 0x37, 0x00, 0x00 };   // mov [r12+3709h],dl
     static const uint8_t afterLoop[] = { 0x48, 0x8B, 0x0D };                                  // mov rcx,[rip+x]
     uint8_t* p = (uint8_t*)site;
-    if (memcmp(p + FILL_START, countWrite, sizeof(countWrite)) != 0 || p[FILL_CALL] != 0xE8 ||
-        memcmp(p + FILL_END, afterLoop, sizeof(afterLoop)) != 0) {
+    for (int k = FILL_START; k < FILL_MAX - 7 && !FILL_CALL; k++)
+        if (p[k] == 0xE8 && p[k + 5] == 0xFF && p[k + 6] == 0xC7) FILL_CALL = k;                // call ...; inc edi
+    for (int k = FILL_CALL; FILL_CALL && k < FILL_MAX - 5 && !FILL_END; k++)
+        if (p[k] == 0x7C && memcmp(p + k + 2, afterLoop, sizeof(afterLoop)) == 0) FILL_END = k + 2;   // jl loop
+    if (memcmp(p + FILL_START, countWrite, sizeof(countWrite)) != 0 || !FILL_CALL || !FILL_END || FILL_END - FILL_START > 0xA0) {
         LogLine("  fill block does not look as expected, not patched");
         return false;
     }
     SetArchetypeGuiData = (SetArchetypeGuiDataFn)(site + FILL_CALL + 5 + *(int32_t*)(p + FILL_CALL + 1));
-    uint8_t code[FILL_END - FILL_START];
+    uint8_t code[0xA0];
+    const int size = FILL_END - FILL_START;
     memset(code, 0xCC, sizeof(code));
     int k = 0;
     const uint8_t pre[] = { 0x49, 0x8B, 0xCC,              // mov rcx, r12
@@ -294,10 +498,10 @@ static bool InstallGuiFillPatch(uintptr_t site) {
     memcpy(code + k, post, sizeof(post)); k += sizeof(post);
     int32_t rel = (int32_t)((site + FILL_END) - (site + FILL_START + k + 4)); memcpy(code + k, &rel, 4); k += 4;
     DWORD old;
-    if (!VirtualProtect(p + FILL_START, sizeof(code), PAGE_EXECUTE_READWRITE, &old)) return false;
-    memcpy(p + FILL_START, code, sizeof(code));
-    VirtualProtect(p + FILL_START, sizeof(code), old, &old);
-    FlushInstructionCache(GetCurrentProcess(), p + FILL_START, sizeof(code));
+    if (!VirtualProtect(p + FILL_START, size, PAGE_EXECUTE_READWRITE, &old)) return false;
+    memcpy(p + FILL_START, code, size);
+    VirtualProtect(p + FILL_START, size, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), p + FILL_START, size);
     return true;
 }
 
@@ -383,6 +587,10 @@ static uintptr_t ScanModule(HMODULE mod, const char* pattern, int* matches) {
         unsigned int v = 0; sscanf_s(c, "%2x", &v); bytes[len] = (unsigned char)v; wild[len] = false; len++; c += 2;
     }
     uintptr_t base = (uintptr_t)mod, found = 0;
+    if (mod == GetModuleHandleA(NULL)) {
+        *matches = ScanAll(bytes, wild, len, &found, 1);
+        return *matches == 1 ? found : 0;
+    }
     const IMAGE_NT_HEADERS64* nt = (const IMAGE_NT_HEADERS64*)(base + ((const IMAGE_DOS_HEADER*)base)->e_lfanew);
     const IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
     *matches = 0;
@@ -491,12 +699,13 @@ static bool ArchetypeCanInstall(int index) {
 
 static bool InstallInstallNodePatch() {
     static const uint8_t site_bytes[] = { 0x45,0x84,0xF6,0x75,0x15,0x48,0x63,0xC6,0x48,0x8D,0x14,0x80,0x48,0xC1,0xE2,0x05,
-                                          0x46,0x38,0xB4,0x0A,0x07,0x02,0x00,0x00,0x74,0x19 };
+                                          0x46,0x38,0xB4,0x0A,0x07,0x02,0x00,0x00,0x74 };
     int matches = 0;
-    char pat[26 * 3 + 1] = ""; for (int i = 0; i < 26; i++) sprintf_s(pat + i * 3, 4, "%02X ", site_bytes[i]);
+    char pat[26 * 3 + 1] = ""; for (int i = 0; i < 25; i++) sprintf_s(pat + i * 3, 4, "%02X ", site_bytes[i]);
+    strcat_s(pat, "??");
     uint8_t* site = (uint8_t*)ScanModule(GetModuleHandleA(NULL), pat, &matches);
     if (!site) { LogLine("install node fix: site not found (matches %d)", matches); return false; }
-    uintptr_t ok = (uintptr_t)site + 26, fail = (uintptr_t)site + 0x33;
+    uintptr_t ok = (uintptr_t)site + 26, fail = (uintptr_t)site + 26 + (int8_t)site[25];      // GOG site + 0x33
     uint8_t* cave = (uint8_t*)VirtualAlloc(nullptr, 128, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     if (!cave) return false;
     uint8_t* c = cave;
@@ -692,17 +901,8 @@ static void UpdatePostSim_hook(void* mgr, void* ctx) {
 // static (s_SignatureVehicle) sits 0x10 above the companion's in the GOG
 // build; take the getter whose static is the higher one.
 static uintptr_t PickSignatureVehicleGetter(const char* pattern) {
-    uintptr_t base = (uintptr_t)GetModuleHandleA(NULL), found[2] = { 0, 0 }; int n = 0;
-    const IMAGE_NT_HEADERS64* nt = (const IMAGE_NT_HEADERS64*)(base + ((const IMAGE_DOS_HEADER*)base)->e_lfanew);
-    const IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
-    for (int k = 0; k < nt->FileHeader.NumberOfSections && n < 2; k++, sec++) {
-        if (!(sec->Characteristics & IMAGE_SCN_MEM_EXECUTE)) continue;
-        for (uintptr_t p = base + sec->VirtualAddress, end = p + sec->Misc.VirtualSize - 32; p < end && n < 2; p++) {
-            if (*(uint32_t*)p != 0x245C8948) continue;               // 48 89 5C 24
-            if (ScanModuleAt(p, pattern)) found[n++] = p;
-        }
-    }
-    if (n != 2) return 0;
+    uintptr_t found[2] = { 0, 0 };
+    if (ScanAllPattern(pattern, found, 2) != 2) return 0;
     auto target = [](uintptr_t f) { return f + 22 + *(int32_t*)(f + 18); };  // lea rcx,[rip+disp32] at +15
     uintptr_t pick = target(found[0]) > target(found[1]) ? found[0] : found[1];
     LogLine("bonus: GetSignatureVehicle candidates %p (static %p) / %p (static %p), using %p",
@@ -711,23 +911,26 @@ static uintptr_t PickSignatureVehicleGetter(const char* pattern) {
 }
 
 static void InstallArchangelBonus() {
-    struct { const char* name; const char* pat; void** out; bool required; } s[] = {
-        { "UpgradeManager::UpdatePostSim", "48 83 EC 28 F3 0F 10 81 0C 01 00 00 0F 57 C9 0F 2F C1 76 ?? 80 B9 0A 01 00 00 00 75 ?? F3 0F 5C 02 0F 2F C1 F3 0F 11 81 0C 01 00 00 73 ?? 66 C7 81 08 01 00 00 00 00 E8 ?? ?? ?? ?? 48 83 C4 28 C3 CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC 4C 8B 81 F0 00 00 00", nullptr, true },
-        { "UpgradeManager::GetSignatureVehicle (twin-aware, see below)", "48 89 5C 24 10 57 48 83 EC 30 48 8D 54 24 20 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 7C 24 28 48 8B 18 48 85 FF 74 ?? F0 FF 4F 08 48 89 74 24 40 75 ?? 48 8B 17 48 8B CF FF 52 08 F0 FF 4F 0C 75 ?? 48 8B 17 48 8B CF FF 52 10 48 8B C3 48 8B 74 24 40 48 8B 5C 24 48 48 83 C4 30 5F C3", (void**)&GetSignatureVehicle, true },
-        { "GarageState::ArchetypeIsInstalled", "40 53 4C 8B 81 50 01 00 00 48 8B 81 48 01 00 00 49 3B C0 74 ?? 8B 12 39 10 74 ?? 48 83 C0 64 49 3B C0 75 ?? 32 C0 5B C3 48 89 74 24 10 48 89 7C 24 18 0F B6 78 5E 45 33 C9 85 FF 7E ?? 48 8B B1 28 01 00 00 48 8B 89 30 01 00 00 4C 8D 58 50 4C 8D 50 18 4C 8B C6 48 3B F1 74 ?? 41 8B 02 66 90 41 39 40 08 74 ?? 49 83 C0 60 4C 3B C1 75 ?? 4C 8B C6 41 0F B6 03 48 8D 14 C0 49 8B 40 38 48 03 D2 83 BC D0 84 00 00 00 02 75", (void**)&ArchetypeIsInstalled, true },
-        { "XvmScriptState ctor", "40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 48 89 03 48 8B C3 48 83 C4 20 5B C3 CC CC CC CC CC CC 40 53", (void**)&ScriptStateCtor, true },
-        { "XvmScriptState dtor", "40 53 48 83 EC 20 48 8B D9 48 8B 09 48 85 C9 74 ?? E8 ?? ?? ?? ?? 48 C7 03 00 00 00 00 48 83 C4 20 5B C3 CC CC CC CC CC CC CC CC CC CC CC CC CC 40 53 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 8B D9 B9 40 00 00 00", (void**)&ScriptStateDtor, true },
-        { "ResourceCacheGetPointer", "0F B7 01 4C 8D 04 80 48 8B 41 08 48 8B 40 58 4A 8B 04 C0 48 89 02 33 C0", (void**)&ResourceCacheGetPointer, true },
-        { "XvmCall (2 args)", "48 83 EC 58 4C 8B 94 24 88 00 00 00 49 8B 02 48 89 44 24 30 49 8B 42 08", (void**)&XvmCall2, true },
-        { "HandleXvmReturnStatus", "48 89 5C 24 08 48 89 74 24 20 57 48 81 EC 10 02 00 00 48 8B 05", (void**)&HandleXvmReturnStatus, false },
-        { "UpgradeManager::ChangeStatBuffValue", "45 33 C9 48 8D 0D ?? ?? ?? ?? 66 0F 1F 44 00 00 8B 02 39 01 75 ?? 0F B6 41 04", (void**)&ChangeStatBuffValue, false },
-        { "UpgradeManager::SetArchAngelPreview", "40 53 55 48 81 EC 88 00 00 00 48 83 3D ?? ?? ?? ?? 00 48 8B DA 48 8B E9", (void**)&SetArchAngelPreview_orig, false },
-        { "UpgradeManager::ClearPreviewModel", "48 89 74 24 10 57 48 83 EC 40 83 B9 E0 00 00 00 00 48 8B F9 0F 84 ?? ?? ?? ??", (void**)&ClearPreviewModel_orig, false },
+    // the Steam forms (second pattern; nullptr = the GOG form matches there as it is), checked on the 2026-11-26 Steam dump
+    struct { const char* name; const char* pat; void** out; bool required; const char* steam; } s[] = {
+        { "UpgradeManager::UpdatePostSim", "48 83 EC 28 F3 0F 10 81 0C 01 00 00 0F 57 C9 0F 2F C1 76 ?? 80 B9 0A 01 00 00 00 75 ?? F3 0F 5C 02 0F 2F C1 F3 0F 11 81 0C 01 00 00 73 ?? 66 C7 81 08 01 00 00 00 00 E8 ?? ?? ?? ?? 48 83 C4 28 C3 CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC 4C 8B 81 F0 00 00 00", nullptr, true, nullptr },
+        { "UpgradeManager::GetSignatureVehicle (twin-aware, see below)", "48 89 5C 24 10 57 48 83 EC 30 48 8D 54 24 20 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 7C 24 28 48 8B 18 48 85 FF 74 ?? F0 FF 4F 08 48 89 74 24 40 75 ?? 48 8B 17 48 8B CF FF 52 08 F0 FF 4F 0C 75 ?? 48 8B 17 48 8B CF FF 52 10 48 8B C3 48 8B 74 24 40 48 8B 5C 24 48 48 83 C4 30 5F C3", (void**)&GetSignatureVehicle, true, "48 89 5C 24 10 57 48 83 EC 30 48 8D 54 24 20 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 7C 24 28 48 8B 18 48 85 FF 74 ?? F0 FF 4F 08 48 89 74 24 40 75 ?? 48 8B 17 48 89 F9 FF 52 08 F0 FF 4F 0C 75 ?? 48 8B 17 48 89 F9 FF 52 10 48 89 D8 48 8B 74 24 40 48 8B 5C 24 48 48 83 C4 30 5F C3" },
+        { "GarageState::ArchetypeIsInstalled", "40 53 4C 8B 81 50 01 00 00 48 8B 81 48 01 00 00 49 3B C0 74 ?? 8B 12 39 10 74 ?? 48 83 C0 64 49 3B C0 75 ?? 32 C0 5B C3 48 89 74 24 10 48 89 7C 24 18 0F B6 78 5E 45 33 C9 85 FF 7E ?? 48 8B B1 28 01 00 00 48 8B 89 30 01 00 00 4C 8D 58 50 4C 8D 50 18 4C 8B C6 48 3B F1 74 ?? 41 8B 02 66 90 41 39 40 08 74 ?? 49 83 C0 60 4C 3B C1 75 ?? 4C 8B C6 41 0F B6 03 48 8D 14 C0 49 8B 40 38 48 03 D2 83 BC D0 84 00 00 00 02 75", (void**)&ArchetypeIsInstalled, true, "53 4C 8B 81 50 01 00 00 48 8B 81 48 01 00 00 4C 39 C0 74 ?? 8B 12 39 10 74 ?? 48 83 C0 64 4C 39 C0 75 ?? 30 C0 5B C3 48 89 74 24 10 48 89 7C 24 18 0F B6 78 5E 45 31 C9 85 FF 7E ?? 48 8B B1 28 01 00 00 48 8B 89 30 01 00 00 4C 8D 58 50 4C 8D 50 18 49 89 F0 48 39 CE 74 ??" },
+        { "XvmScriptState ctor", "40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 48 89 03 48 8B C3 48 83 C4 20 5B C3 CC CC CC CC CC CC 40 53", (void**)&ScriptStateCtor, true, "53 48 83 EC 20 48 89 CB E8 ?? ?? ?? ?? 48 89 03 48 89 D8 48 83 C4 20 5B C3 ?? ?? ?? ?? ?? ?? ?? 53 48 83 EC 20 48 89 CB 48 8B 09" },
+        { "XvmScriptState dtor", "40 53 48 83 EC 20 48 8B D9 48 8B 09 48 85 C9 74 ?? E8 ?? ?? ?? ?? 48 C7 03 00 00 00 00 48 83 C4 20 5B C3 CC CC CC CC CC CC CC CC CC CC CC CC CC 40 53 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 8B D9 B9 40 00 00 00", (void**)&ScriptStateDtor, true, "53 48 83 EC 20 48 89 CB 48 8B 09 48 85 C9 74 0C E8 ?? ?? ?? ?? 48 C7 03 00 00 00 00 48 83 C4 20 5B C3 ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? 53 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 CB B9" },
+        { "ResourceCacheGetPointer", "0F B7 01 4C 8D 04 80 48 8B 41 08 48 8B 40 58 4A 8B 04 C0 48 89 02 33 C0", (void**)&ResourceCacheGetPointer, true, "0F B7 01 4C 8D 04 80 48 8B 41 08 48 8B 40 58 4A 8B 04 C0 48 89 02 31 C0" },
+        { "XvmCall (2 args)", "48 83 EC 58 4C 8B 94 24 88 00 00 00 49 8B 02 48 89 44 24 30 49 8B 42 08", (void**)&XvmCall2, true, nullptr },
+        { "HandleXvmReturnStatus", "48 89 5C 24 08 48 89 74 24 20 57 48 81 EC 10 02 00 00 48 8B 05", (void**)&HandleXvmReturnStatus, false, nullptr },
+        { "UpgradeManager::ChangeStatBuffValue", "45 33 C9 48 8D 0D ?? ?? ?? ?? 66 0F 1F 44 00 00 8B 02 39 01 75 ?? 0F B6 41 04", (void**)&ChangeStatBuffValue, false, "45 31 C9 48 8D 0D ?? ?? ?? ?? 8B 02 39 01 75 ?? 0F B6 41 04 44 01 C0 78" },
+        { "UpgradeManager::SetArchAngelPreview", "40 53 55 48 81 EC 88 00 00 00 48 83 3D ?? ?? ?? ?? 00 48 8B DA 48 8B E9", (void**)&SetArchAngelPreview_orig, false, "53 55 48 81 EC 88 00 00 00 48 83 3D ?? ?? ?? ?? 00 48 89 D3 48 89 CD" },
+        { "UpgradeManager::ClearPreviewModel", "48 89 74 24 10 57 48 83 EC 40 83 B9 E0 00 00 00 00 48 8B F9 0F 84 ?? ?? ?? ??", (void**)&ClearPreviewModel_orig, false, "48 89 74 24 10 57 48 83 EC 40 83 B9 E0 00 00 00 00 48 89 CF 0F 84 ?? ?? ?? ??" },
     };
     uintptr_t updatePostSim = 0; bool ok = true;
     for (auto& e : s) {
-        int m = 0; uintptr_t a = ScanModule(GetModuleHandleA(NULL), e.pat, &m);
-        if (e.out == (void**)&GetSignatureVehicle && m == 2) a = PickSignatureVehicleGetter(e.pat);
+        const char* pat = e.pat;
+        int m = 0; uintptr_t a = ScanModule(GetModuleHandleA(NULL), pat, &m);
+        if (m == 0 && e.steam && g_steamFormsAllowed) { pat = e.steam; a = ScanModule(GetModuleHandleA(NULL), pat, &m); }
+        if (e.out == (void**)&GetSignatureVehicle && m == 2) a = PickSignatureVehicleGetter(pat);
         if (!a) { LogLine("bonus: %s not found (matches %d)", e.name, m); if (e.required) ok = false; continue; }
         if (e.out) *e.out = (void*)a; else updatePostSim = a;
     }
@@ -795,19 +998,15 @@ static bool ForceDefer() {
 // Compiled code is full of int3 (CC) padding between functions; encrypted code
 // (Steam's DRM before the game starts) has almost none. Counts CC CC CC CC runs
 // in the first executable section.
+// (Steam: the section holding BaseOfCode, .bss.)
 static int TextPaddingRuns() {
-    auto base = (const uint8_t*)GetModuleHandleA(nullptr);
+    auto base = (uintptr_t)GetModuleHandleA(nullptr);
     auto nt = (const IMAGE_NT_HEADERS*)(base + ((const IMAGE_DOS_HEADER*)base)->e_lfanew);
     const IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
-    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++) {
-        if (!(sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE)) continue;
-        const uint8_t* p = base + sec[i].VirtualAddress;
-        size_t n = sec[i].Misc.VirtualSize < 0x1000000 ? sec[i].Misc.VirtualSize : 0x1000000;
-        int runs = 0;
-        for (size_t k = 0; k + 4 <= n; k += 4)
-            if (*(const uint32_t*)(p + k) == 0xCCCCCCCCu) runs++;
-        return runs;
-    }
+    DWORD boc = nt->OptionalHeader.BaseOfCode;
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++)
+        if ((sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) || (boc >= sec[i].VirtualAddress && boc < sec[i].VirtualAddress + sec[i].Misc.VirtualSize))
+            return SectionPaddingRuns(base, sec + i);
     return -1;
 }
 
@@ -833,10 +1032,19 @@ static volatile LONG g_installed = 0;
 typedef void (WINAPI* GetStartupInfoWFn)(LPSTARTUPINFOW info, uintptr_t chain);
 static GetStartupInfoWFn GetStartupInfoW_orig = nullptr;
 
-// True when the executable's code can be read: the first signature matches.
+// True when the executable's code can be read: the first signature matches. On a build without .text (Steam), only once the
+// code section's int3 count has stayed the same, in the thousands, for four checks in a row (decrypted, as Wasteland Storms does).
+static int g_lastRuns = -1, g_stableChecks = 0;
 static bool GameCodeReady() {
+    if (!FindCodeRegions()) return false;
+    if (!g_hasText) {
+        int runs = TextPaddingRuns();
+        g_stableChecks = (runs >= 1000 && runs == g_lastRuns) ? g_stableChecks + 1 : 0;
+        g_lastRuns = runs;
+        if (g_stableChecks < 4) return false;
+    }
     GameSignature probe = g_sigs[SIG_LOCRAW];
-    return ScanPattern(probe);
+    return ScanPattern(probe, SteamFormOf(SIG_LOCRAW));
 }
 
 // The second argument is not part of GetStartupInfoW; mm_sdk-based plugins
@@ -887,7 +1095,18 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
     DisableThreadLibraryCalls(hModule);
     InitLog(hModule);
     LogLine("Enhanced Archangels %s", EA_VERSION);
-    if (!FindText()) { LogLine("no .text section, disabled"); return TRUE; }
+    {
+        auto base = (uintptr_t)GetModuleHandleA(nullptr);
+        auto nt = (const IMAGE_NT_HEADERS*)(base + ((const IMAGE_DOS_HEADER*)base)->e_lfanew);
+        char path[MAX_PATH];
+        GetModuleFileNameA(NULL, path, MAX_PATH);
+        char* slash = strrchr(path, '\\'); if (slash) slash[1] = 0;
+        strcat_s(path, "scripts\\steam_try.txt");
+        // 0.9.2-beta1 ships GOG data only: the Steam forms (checked on a dump, not yet in a Steam game) stay off unless
+        // scripts\steam_try.txt exists (the Steam test), on any build
+        g_steamFormsAllowed = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
+        (void)nt;
+    }
     MH_Initialize();
     InitializeCriticalSection(&g_installLock);
     LogExeInfo();
@@ -933,7 +1152,16 @@ static uint32_t g_vehicleClassHash = 0;
 // ("gastown002heavy"...). The trophy follows the model; the class tag in the car's tag list is replaced by that trophy's id.
 typedef const char* (*SpawnIdentFn)(unsigned char a, unsigned int b, char c);
 typedef uint8_t (*VehU8Fn)(void* self);
-static const uintptr_t A_SpawnVehicleIdent = 0x1404F7690;
+// It and its twin (field +0 of the same record instead of +8; GOG 0x1404F7610) start alike: the one reading +8 is taken.
+static uintptr_t A_SpawnVehicleIdent = 0;
+static void FindSpawnVehicleIdent() {
+    uintptr_t hit[4] = { 0 };
+    int n = ScanAllPattern("80 3D ?? ?? ?? ?? 00 45 0F B6 C8", hit, 4);
+    static const uint8_t field8[] = { 0x48, 0x6B, 0xC9, 0x38, 0x48, 0x8B, 0x44, 0x01, 0x08 };   // imul rcx,rcx,38h; mov rax,[rcx+rax+8]
+    for (int i = 0; i < n && i < 4; i++)
+        for (int k = 0; k < 0x80; k++)
+            if (memcmp((const uint8_t*)hit[i] + k, field8, sizeof(field8)) == 0) { A_SpawnVehicleIdent = hit[i]; break; }
+}
 static struct { const char* model; const char* classTag; const char* trophy; uint32_t classHash, trophyHash; volatile LONG logged; } g_model2[] = {
     { "gastown001light", "gastown_light", "gastown_light", 0, 0, 0 },
     { "gastown002light", "gastown_light", "gastown_scutterbug", 0, 0, 0 },
@@ -944,8 +1172,7 @@ static struct { const char* model; const char* classTag; const char* trophy; uin
 };
 static __declspec(thread) bool t_inOwnIdentLookup = false;     // set while this plugin asks the spawn system itself (not counted by the statistics hook)
 static const char* VehicleSpawnIdent(uint8_t* veh) {
-    const uint8_t* f = (const uint8_t*)A_SpawnVehicleIdent;
-    if (!(f[0] == 0x80 && f[1] == 0x3D && f[7] == 0x45 && f[8] == 0x0F && f[9] == 0xB6 && f[10] == 0xC8)) return nullptr;   // not the GOG code
+    if (!A_SpawnVehicleIdent) return nullptr;
     void** vt = *(void***)veh;
     uint8_t a = ((VehU8Fn)vt[0x180 / 8])(veh);
     uint8_t c = ((VehU8Fn)vt[0x188 / 8])(veh);
@@ -1055,10 +1282,7 @@ static const char* SpawnIdent_hook(unsigned char a, unsigned int b, char c) {
     return id;
 }
 static void InstallSpawnStatHook() {
-    const uint8_t* f = (const uint8_t*)A_SpawnVehicleIdent;
-    bool ok = false;
-    __try { ok = f[0] == 0x80 && f[1] == 0x3D && f[7] == 0x45 && f[8] == 0x0F && f[9] == 0xB6 && f[10] == 0xC8; } __except (EXCEPTION_EXECUTE_HANDLER) {}
-    if (!ok) { LogLine("Gastown spawn statistics: not installed (code differs)"); return; }
+    if (!A_SpawnVehicleIdent) { LogLine("Gastown spawn statistics: not installed (function not found)"); return; }
     MH_STATUS a = MH_CreateHook((LPVOID)A_SpawnVehicleIdent, (LPVOID)SpawnIdent_hook, (LPVOID*)&SpawnIdent_orig);
     if (a == MH_OK) a = MH_EnableHook((LPVOID)A_SpawnVehicleIdent);
     LogLine("Gastown spawn statistics hook (SpawnSystemGetSpawnVehicleIdentifier): %s", MH_StatusToString(a));
@@ -1067,22 +1291,813 @@ static void InstallSpawnStatHook() {
 static void InstallRaceTrophyHook() {
     uintptr_t f = g_sigs[SIG_RACETROPHYID].resolved;
     if (!f || g_sigs[SIG_RACETROPHYID].alreadyHooked) { LogLine("Stank Gum collection hook: not installed (node not found)"); return; }
-    uintptr_t call = f + 0x39;                                       // call NExternalObjectResolvers::GetGameObject
-    if (*(uint8_t*)call != 0xE8) { LogLine("Stank Gum collection hook: unexpected code at +0x39, not installed"); return; }
+    // call NExternalObjectResolvers::GetGameObject: the first call after the pin check's jne (GOG +0x39, Steam +0x3F)
+    uintptr_t call = 0;
+    const uint8_t* q = (const uint8_t*)f;
+    for (int k = 0x20; k < 0x40 && !call; k++)
+        if (q[k] == 0x41 && q[k + 1] == 0x81 && q[k + 2] == 0xF8 && q[k + 7] == 0x0F && q[k + 8] == 0x85)
+            for (int j = k + 13; j < k + 40 && !call; j++) if (q[j] == 0xE8) call = f + j;
+    if (!call) { LogLine("Stank Gum collection hook: unexpected code after the pin check, not installed"); return; }
     GetGraphGameObject = (GetGameObjectFn)(call + 5 + *(int32_t*)(call + 1));
     g_vehicleClassHash = Jenkins("CVehicle");
     for (auto& m : g_model2) { m.classHash = Jenkins(m.classTag); m.trophyHash = Jenkins(m.trophy); }
     MH_STATUS a = MH_CreateHook((LPVOID)f, (LPVOID)GetRaceTrophyId_hook, (LPVOID*)&GetRaceTrophyId_orig);
     if (a == MH_OK) a = MH_EnableHook((LPVOID)f);
     LogLine("Stank Gum collection hook (GetRaceTrophyId at %p): %s", (void*)f, MH_StatusToString(a));
+    FindSpawnVehicleIdent();
+    LogLine("Stank Gum model lookup (SpawnSystemGetSpawnVehicleIdentifier): %s", A_SpawnVehicleIdent ? "found" : "NOT found -- the second model of each class is collected as the first");
+#if EA_DEV
     InstallSpawnStatHook();
+#endif
 }
+
+// ------------------------------------------------------------- own cars --
+// Each of these cars is a whole entity container in the dropzone, in place of one the archives list and no game file spawns (a
+// container from a path no archive lists crashes): the Grime Reaper in a00_vehicle_empty_highvalue_mm3020.ee (a The Twelve for
+// mission mm3020), the Big Chief Chariot in a00_vehicle_empty_scrotus_fueler.ee (a fuel truck). A dropzone file has revision
+// 1 and the game's archives 0: CResourceLoader::UpdateResourceIfCached(loader, revision, ext, name, data, size) re-creates every
+// member already in the cache when the revision is higher, also physics, effects and scripts that live cars of the same kind
+// still use (crash, 2026-11-30). For this container the game is given revision 0, so a member already cached stays and only the
+// new ones (the car's own models and textures) are created. Its name: CResourceLoader::GetFilename is `lea rax,[rcx+8]; ret`.
+struct OwnCar {
+    const char* name;           // for the log
+    const char* container;      // the .ee it takes over
+    const char* trophy;         // its race_trophies.xlsc row
+    uint32_t trophyId;
+    volatile LONG loads, kept, unlocks;
+};
+static OwnCar g_cars[] = {
+    { "Grime Reaper", "a00_vehicle_empty_highvalue_mm3020.ee", "grime_reaper" },
+    { "Big Chief Chariot", "a00_vehicle_empty_scrotus_fueler.ee", "big_chief_chariot" },
+    // a container under a name no archive lists (landmover1 / newname1, 2026-12-16: it loads as well, given this hook)
+    { "Land Mover", "a00_vehicle_empty_landmover.ee", "land_mover" },
+};
+typedef bool (*UpdateCachedFn)(void* loader, unsigned revision, unsigned ext, const char* name, const unsigned char* data, unsigned size);
+static UpdateCachedFn UpdateCached_orig = nullptr;
+
+static OwnCar* OwnCarLoading(const void* loader) {
+    __try {
+        const char* fn = (const char*)loader + 8;
+        size_t n = strnlen(fn, 260);
+        if (n >= 260) return nullptr;
+        for (OwnCar& c : g_cars) {
+            size_t m = strlen(c.container);
+            if (n >= m && _stricmp(fn + n - m, c.container) == 0) return &c;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return nullptr;
+}
+
+static bool UpdateCached_hook(void* loader, unsigned revision, unsigned ext, const char* name, const unsigned char* data, unsigned size) {
+    OwnCar* c = revision ? OwnCarLoading(loader) : nullptr;
+    if (!c) return UpdateCached_orig(loader, revision, ext, name, data, size);
+    if (InterlockedIncrement(&c->loads) == 1) LogLine("%s: its container is loading from the dropzone (revision %u)", c->name, revision);
+    bool cached = UpdateCached_orig(loader, 0, ext, name, data, size);
+    if (cached) {
+        LONG n = InterlockedIncrement(&c->kept);
+        if (n == 1 || n % 100 == 0) LogLine("%s: %ld members already cached, kept", c->name, n);
+    }
+    return cached;
+}
+
+// Unlocked in the vehicle collection (Pablo 2026-12-14: "deixe ele desbloqueado"; grime1 showed it as not collected). A trophy's
+// flags live in the save: loading clears them all (CGameWorld::ResetGameData -> CRaceTrophies::Reset), then CRaceTrophies::Load
+// sets those the save lists, so a row a save does not know stays not collected (AvailableFromStart is the Death Run's, not the
+// car's). After Reset (a new game) and after Load the game's own CRaceTrophies::EnableRaceTrophy marks each own car collected
+// (byte +0x2F of its SRaceTrophy, GUI data dirty); from then on the save carries it.
+typedef void (*TrophiesFn)(void* self, const void* save);
+typedef void (*EnableTrophyFn)(void* self, const uint32_t* id);
+static TrophiesFn TrophiesLoad_orig = nullptr, TrophiesReset_orig = nullptr;
+static EnableTrophyFn EnableTrophy = nullptr;
+static void UnlockOwnCars(void* trophies, const char* when) {
+    for (OwnCar& c : g_cars) {
+        __try { EnableTrophy(trophies, &c.trophyId); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { LogLine("%s: exception while unlocking it (%s)", c.name, when); continue; }
+        if (InterlockedIncrement(&c.unlocks) <= 20) LogLine("%s: unlocked in the vehicle collection (%s)", c.name, when);
+    }
+}
+static void TrophiesLoad_hook(void* self, const void* save) { TrophiesLoad_orig(self, save); UnlockOwnCars(self, "save loaded"); }
+static void TrophiesReset_hook(void* self, const void* unused) { TrophiesReset_orig(self, unused); UnlockOwnCars(self, "trophies reset"); }
+
+// The Big Chief Chariot's mines (Stank Gum's mine layer; EA_MINEDIAG builds minediag1-5, 2026-12-15). A mine is a clone made when
+// it is dropped; its parts ask CPhysicsSystem::CreatePfx for their collisions by name, without the data, and CPfxFactory finds a
+// collision only while its .pfxc resource lives (IPfxInstance::CreateResource registers it with a weak_ptr). Nothing in the car
+// holds the mine's collisions, so out of the garage they were freed before the first mine was dropped (a mine without its parts:
+// crash in CDestructionPartManager::ApplyHardKeyFrame, then in NDeployWreckingBall::ReleaseWreckingBall). One more strong
+// reference (boost sp_counted_base: use count at +8) is kept on each of them for the session.
+// The mine's model has the same weak registration (NModelSystem::CModel::CreateResource; minediag7): when it was freed,
+// CModelManager::GetModelInstance found no model and built the mine on its empty fallback model (+0xA0 of the manager), so the
+// mine fell, sounded and hit nothing visible. It is held the same way.
+static const char MINE_COLLISIONS[] = "stankgumracecar/drop/";
+typedef void** (*PfxResourceFn)(void** ret, const void* name, int a, void* data, unsigned size, unsigned b);
+static PfxResourceFn PfxResource_orig = nullptr, ModelResource_orig = nullptr;
+static volatile LONG g_mineHeld, g_mineModelsHeld;
+
+static const char* StdStringChars(const void* str) {    // MSVC std::string: the buffer is inline while the capacity is < 16
+    const uint8_t* p = (const uint8_t*)str;
+    return *(const size_t*)(p + 0x18) >= 16 ? *(const char* const*)p : (const char*)p;
+}
+
+static void HoldMineResource(void** ret, const void* name, volatile LONG* count, const char* what) {
+    __try {
+        const char* n = StdStringChars(name);
+        if (n && strstr(n, MINE_COLLISIONS) && ret && ret[0] && ret[1]) {
+            InterlockedIncrement((volatile LONG*)((uint8_t*)ret[1] + 8));
+            if (InterlockedIncrement(count) <= 10) LogLine("Big Chief Chariot: mine %s kept loaded (%s)", what, n);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+static void** PfxResource_hook(void** ret, const void* name, int a, void* data, unsigned size, unsigned b) {
+    void** r = PfxResource_orig(ret, name, a, data, size, b);
+    HoldMineResource(ret, name, &g_mineHeld, "collision");
+    return r;
+}
+static void** ModelResource_hook(void** ret, const void* name, int a, void* data, unsigned size, unsigned b) {
+    void** r = ModelResource_orig(ret, name, a, data, size, b);
+    HoldMineResource(ret, name, &g_mineModelsHeld, "model");
+    return r;
+}
+
+static uintptr_t SigEither(int gog, int steam) { return g_sigs[gog].resolved ? g_sigs[gog].resolved : g_sigs[steam].resolved; }
+
+static void InstallOwnCarHooks() {
+    uintptr_t f = SigEither(SIG_UPDATECACHED, SIG_UPDATECACHED_STEAM);
+    if (!f) { LogLine("own cars container hook: not installed (UpdateResourceIfCached not found) -- the cars may crash the game"); return; }
+    MH_STATUS a = MH_CreateHook((LPVOID)f, (LPVOID)UpdateCached_hook, (LPVOID*)&UpdateCached_orig);
+    if (a == MH_OK) a = MH_EnableHook((LPVOID)f);
+    if (uintptr_t pr = g_sigs[SIG_PFXRESOURCE].resolved) {
+        MH_STATUS h = MH_CreateHook((LPVOID)pr, (LPVOID)PfxResource_hook, (LPVOID*)&PfxResource_orig);
+        if (h == MH_OK) h = MH_EnableHook((LPVOID)pr);
+        LogLine("Big Chief Chariot mine collisions hook (IPfxInstance::CreateResource at %p): %s", (void*)pr, MH_StatusToString(h));
+    } else LogLine("Big Chief Chariot mine collisions hook: not installed (IPfxInstance::CreateResource not found) -- its mines may crash the game");
+    if (uintptr_t mr = g_sigs[SIG_MODELRESOURCE].resolved) {
+        MH_STATUS h = MH_CreateHook((LPVOID)mr, (LPVOID)ModelResource_hook, (LPVOID*)&ModelResource_orig);
+        if (h == MH_OK) h = MH_EnableHook((LPVOID)mr);
+        LogLine("Big Chief Chariot mine models hook (NModelSystem::CModel::CreateResource at %p): %s", (void*)mr, MH_StatusToString(h));
+    } else LogLine("Big Chief Chariot mine models hook: not installed (CModel::CreateResource not found) -- its mines may be invisible");
+    LogLine("own cars container hook (UpdateResourceIfCached at %p%s): %s", (void*)f, g_sigs[SIG_UPDATECACHED].resolved ? "" : ", Steam form",
+        MH_StatusToString(a));
+    uintptr_t load = SigEither(SIG_TROPHYLOAD, SIG_TROPHYLOAD_STEAM), reset = SigEither(SIG_TROPHYRESET, SIG_TROPHYRESET_STEAM);
+    EnableTrophy = (EnableTrophyFn)SigEither(SIG_ENABLETROPHY, SIG_ENABLETROPHY_STEAM);
+    if (!load || !reset || !EnableTrophy) { LogLine("own cars unlock: not installed (collection functions not found)"); return; }
+    for (OwnCar& c : g_cars) c.trophyId = Jenkins(c.trophy);
+    MH_STATUS l = MH_CreateHook((LPVOID)load, (LPVOID)TrophiesLoad_hook, (LPVOID*)&TrophiesLoad_orig);
+    if (l == MH_OK) l = MH_EnableHook((LPVOID)load);
+    MH_STATUS r = MH_CreateHook((LPVOID)reset, (LPVOID)TrophiesReset_hook, (LPVOID*)&TrophiesReset_orig);
+    if (r == MH_OK) r = MH_EnableHook((LPVOID)reset);
+    LogLine("own cars unlock (CRaceTrophies::Load %s, ::Reset %s, EnableRaceTrophy at %p)", MH_StatusToString(l), MH_StatusToString(r),
+        (void*)EnableTrophy);
+}
+
+#if EA_MINEDIAG
+// ------------------------------------------------------- mine diagnostics --
+// CDestructibleObject::LoadPart(name, SDestructionPartCInfo&, bool, CMatrix4f const&, motion type): a model instance from the
+// part's model (CModelInstanceManager::CreateInstance(std::string const&, ...)), then the physics part
+// (CDestructionPartManager::LoadPart(info, transform)); false if either is missing. CDestructibleObjectKeyframed::UpdatePreSim
+// keyframes its part(s): +0x23C state (1 = keyframed), +0x238 bit 0 = several parts (hkArray at +0x200: data, int size), else the
+// single part at +0x230.
+typedef bool (*DestrLoadPartFn)(void* self, const char* name, void* info, bool b, const void* mtx, int motion);
+typedef void* (*CreateInstanceFn)(void* self, const void* name, const void* mtx, bool a, bool b, int c, bool d, int e);
+typedef void* (*DpmLoadPartFn)(void* self, const void* info, const void* xf);
+typedef void (*PreSimFn)(uint8_t* self, void* ctx);
+static DestrLoadPartFn DestrLoadPart_orig;
+static CreateInstanceFn CreateInstance_orig;
+static DpmLoadPartFn DpmLoadPart_orig;
+static PreSimFn KfPreSim_orig;
+static thread_local int t_watch;                    // inside a watched CDestructibleObject::LoadPart
+static volatile LONG g_mineLines, g_mineSkips, g_minePartFailed;
+
+static bool Watched(const char* s) {
+    __try { return s && (strstr(s, "stankgumracecar") || strstr(s, "/drop/")); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+static const char* StdStr(const void* str) {         // MSVC std::string: buffer inline when capacity < 16
+    __try {
+        const uint8_t* p = (const uint8_t*)str;
+        return *(const size_t*)(p + 0x18) >= 16 ? *(const char* const*)p : (const char*)p;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+}
+#define MINELOG(...) do { if (InterlockedIncrement(&g_mineLines) <= 200) LogLine(__VA_ARGS__); } while (0)
+
+static bool DestrLoadPart_hook(void* self, const char* name, void* info, bool b, const void* mtx, int motion) {
+    bool w = Watched(name);
+    if (w) { t_watch++; MINELOG("MINEDIAG LoadPart %p '%s' motion %d ...", self, name, motion); }
+    bool r = DestrLoadPart_orig(self, name, info, b, mtx, motion);
+    if (w) { t_watch--; MINELOG("MINEDIAG LoadPart %p '%s' -> %s", self, name, r ? "loaded" : "FAILED"); if (!r) g_minePartFailed = 1; }
+    return r;
+}
+static void* CreateInstance_hook(void* self, const void* name, const void* mtx, bool a, bool b, int c, bool d, int e) {
+    void* r = CreateInstance_orig(self, name, mtx, a, b, c, d, e);
+    if (t_watch) MINELOG("MINEDIAG   model instance '%s' -> %p", StdStr(name), r);
+    return r;
+}
+typedef void* (*PfxCreateFn)(void* self, void** ret, const void* name, const void* mtx, int id, bool b, void* stream, uint64_t extra);
+static PfxCreateFn PfxCreate_orig;
+static void* PfxCreate_hook(void* self, void** ret, const void* name, const void* mtx, int id, bool b, void* stream, uint64_t extra) {
+    void* r = PfxCreate_orig(self, ret, name, mtx, id, b, stream, extra);
+    if (t_watch || Watched(StdStr(name))) {
+        void* inst = nullptr;
+        __try { inst = ret ? ret[0] : nullptr; } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        MINELOG("MINEDIAG     CPfxFactory::Create '%s' id %d stream %p -> %p", StdStr(name), id, stream, inst);
+    }
+    return r;
+}
+static void* DpmLoadPart_hook(void* self, const void* info, const void* xf) {
+    if (t_watch) {                                   // SDestructionPartCInfo: +0 pfx name (char*), +8 must be set
+        const char* pfx = nullptr; void* p8 = nullptr;
+        __try { pfx = *(const char* const*)info; p8 = *(void* const*)((const uint8_t*)info + 8); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        MINELOG("MINEDIAG   physics part: info pfx '%s', info+8 %p", pfx ? pfx : "(null)", p8);
+    }
+    void* r = DpmLoadPart_orig(self, info, xf);
+    if (t_watch) MINELOG("MINEDIAG   physics part -> %p", r);
+    return r;
+}
+static void KfPreSim_hook(uint8_t* self, void* ctx) {
+    bool skip = false;
+    __try {
+        if (*(int*)(self + 0x23C) == 1) {
+            if (*(self + 0x238) & 1) {
+                void** data = *(void***)(self + 0x200);
+                int n = *(int*)(self + 0x208);
+                for (int i = 0; i < n && i < 4096; i++) if (!data[i]) { skip = true; break; }
+            } else if (!*(void**)(self + 0x230)) skip = true;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    if (skip) {
+        if (InterlockedIncrement(&g_mineSkips) <= 20)
+            LogLine("MINEDIAG keyframed destructible %p has a missing part: update skipped (would have crashed)", self);
+        return;
+    }
+    KfPreSim_orig(self, ctx);
+}
+
+// minediag1 (Pablo, garage spawn): with the guard above the game went on, then a mine was released without a body:
+// NDeployWreckingBall::ReleaseWreckingBall -> hkpEntity::activate(this = NULL). Skipped here instead.
+typedef void (*HkActivateFn)(void* self);
+static HkActivateFn HkActivate_orig;
+static volatile LONG g_nullActivates;
+static void HkActivate_hook(void* self) {
+    if (!self) {
+        if (InterlockedIncrement(&g_nullActivates) <= 20) LogLine("MINEDIAG hkpEntity::activate on a NULL body: skipped (would have crashed)");
+        return;
+    }
+    HkActivate_orig(self);
+}
+
+// minediag3: with both guards the game fell one line later in NDeployWreckingBall::ReleaseWreckingBall (the mine's unbroken body
+// is NULL). Once a mine part failed to load in this session, releasing a mine is skipped (all drop-kicker cars, dev only).
+static volatile LONG g_releaseSkips;
+typedef void (*ReleaseBallFn)(void* obj, const void* props);
+static ReleaseBallFn ReleaseBall_orig;
+typedef void** (*GetModelFn)(void* self, void** ret, const void* name, void* data, unsigned size, int x);
+static GetModelFn GetModel_orig;
+static volatile LONG g_getModelOk, g_getModelMissing;
+static void** GetModel_hook(void* self, void** ret, const void* name, void* data, unsigned size, int x) {
+    void** r = GetModel_orig(self, ret, name, data, size, x);
+    const char* n = StdStr(name);
+    if (!data && n && strstr(n, MINE_COLLISIONS)) {
+        void* m = nullptr;
+        __try { m = ret ? ret[0] : nullptr; } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        if (m ? InterlockedIncrement(&g_getModelOk) <= 6 : InterlockedIncrement(&g_getModelMissing) <= 30)
+            LogLine("MINEDIAG   GetModel '%s' -> %p%s", n, m, m ? "" : " -- NOT LOADED: the mine gets the empty fallback model (invisible)");
+    }
+    return r;
+}
+static volatile LONG g_releases;
+static void ReleaseBall_hook(void* obj, const void* props) {
+    LONG n = InterlockedIncrement(&g_releases);
+    if (n <= 60) LogLine("MINEDIAG mine release #%ld (object %p)%s", n, obj, g_minePartFailed ? " -- a mine part failed: skipped" : "");
+    if (g_minePartFailed) {
+        if (InterlockedIncrement(&g_releaseSkips) <= 20) LogLine("MINEDIAG mine release skipped (a mine part failed to load)");
+        return;
+    }
+    ReleaseBall_orig(obj, props);
+}
+
+static void InstallMineDiag() {
+    struct { int sig; void* hook; void** orig; } h[] = {
+        { SIG_DESTRLOADPART, (void*)DestrLoadPart_hook, (void**)&DestrLoadPart_orig },
+        { SIG_CREATEINSTANCE, (void*)CreateInstance_hook, (void**)&CreateInstance_orig },
+        { SIG_DPMLOADPART, (void*)DpmLoadPart_hook, (void**)&DpmLoadPart_orig },
+        { SIG_KFPRESIM, (void*)KfPreSim_hook, (void**)&KfPreSim_orig },
+        { SIG_PFXCREATE, (void*)PfxCreate_hook, (void**)&PfxCreate_orig },
+        { SIG_HKACTIVATE, (void*)HkActivate_hook, (void**)&HkActivate_orig },
+        { SIG_RELEASEBALL, (void*)ReleaseBall_hook, (void**)&ReleaseBall_orig },
+        { SIG_GETMODEL, (void*)GetModel_hook, (void**)&GetModel_orig },
+    };
+    for (auto& x : h) {
+        uintptr_t f = g_sigs[x.sig].resolved;
+        MH_STATUS st = MH_ERROR_NOT_EXECUTABLE;
+        if (f) { st = MH_CreateHook((LPVOID)f, x.hook, x.orig); if (st == MH_OK) st = MH_EnableHook((LPVOID)f); }
+        LogLine("MINEDIAG hook %s: %s", g_sigs[x.sig].name, f ? MH_StatusToString(st) : "not found");
+    }
+}
+#endif
+
+#if EA_DOORDIAG
+static ULONGLONG g_doorStart;
+static volatile LONG g_doorLines;
+#define DOORLOG(...) do { if (InterlockedIncrement(&g_doorLines) <= 4000) LogLine(__VA_ARGS__); } while (0)
+static bool DoorWindow() { return g_doorStart && GetTickCount64() - g_doorStart < 7000; }
+static uint32_t H32(const void* p) {
+    __try { return p ? *(const uint32_t*)p : 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return 0xFFFFFFFF; }
+}
+static void DoorModifier(void* rules, uint32_t h, int type) {
+    if (DoorWindow()) DOORLOG("DOORDIAG   modifier %08X type %d on rules %p (+%llu ms)", h, type, rules, GetTickCount64() - g_doorStart);
+}
+#endif
+
+// ------------------------------------------------------- full vehicle entry --
+// The Dune Vessel Carrier (and any vehicle made the same way) has a cut entry instead of the climb into the seat (Pablo,
+// 2026-12-15; EA_ENTERDIAG builds cutentry1-6). Two things in its entity make it:
+// - its seats graph's entries, nodes and exits carry the animation modifier MOD_CUT_ENTRY, which CInteractionUserProxy::EnterGraph
+//   / EnterNode / EnterExit set on Max (CCharacter::SetModifier -> CAnimationRuleSystem::SetModifier): the enter animation is cut.
+//   The modifier is refused (no other use of it was seen);
+// - the graph's player enter events (property E9AE11FE, read by CInteractionGraph::RegisterTraversalEvents) send 0xA71B18D9, which
+//   starts the CTimeTrigger chain and CFadeScreen (0.5 s out, 0.75 s in) of global/global_cameras.blo and the camera
+//   CameraInVehicleExplorationCUTVERSION. A normal car's graph sends 0x6B8F6152 directly, the event that chain sends in the black
+//   (vehicle_camera_coordinator.xpy). The id is changed in the entity's loaded data before the graph registers it.
+// CRuntimeContainer: +0 data base, +8 node (u32 +4 = offset of its properties, u16 +8 = their count); a property is 9 bytes (u32 name
+// hash, u32 value or offset, u8 type); type 0x0E = events: at the offset a u32 count, then count 8-byte event ids (u32 hash first).
+static uint32_t g_hCutEntryModifier;
+static const uint32_t CUT_CAMERA_EVENT = 0xA71B18D9, DRIVING_CAMERA_EVENT = 0x6B8F6152;
+typedef void (*RuleSetModFn)(void* rules, const uint32_t* name, int type);
+static RuleSetModFn RuleSetMod_orig;
+static void RuleSetMod_hook(void* rules, const uint32_t* name, int type) {
+    uint32_t h = 0;
+    __try { h = *name; } __except (EXCEPTION_EXECUTE_HANDLER) {}
+#if EA_DOORDIAG
+    DoorModifier(rules, h, type);
+#endif
+    if (h && h == g_hCutEntryModifier) return;
+    RuleSetMod_orig(rules, name, type);
+}
+typedef bool (*TraversalFn)(void* graph, void* container, uint64_t key);
+static TraversalFn Traversal_orig;
+static bool Traversal_hook(void* graph, void* container, uint64_t key) {
+    __try {
+        uint8_t* base = *(uint8_t**)container;
+        uint8_t* node = *(uint8_t**)((uint8_t*)container + 8);
+        if (base && node) {
+            uint8_t* prop = base + *(uint32_t*)(node + 4);
+            unsigned n = *(uint16_t*)(node + 8);
+            for (unsigned i = 0; i < n; i++, prop += 9) {
+                if (*(uint32_t*)prop != 0xE9AE11FE || prop[8] != 0x0E) continue;
+                uint32_t* ev = (uint32_t*)(base + *(uint32_t*)(prop + 4));
+                for (uint32_t k = 0, cnt = ev[0]; k < cnt && k < 64; k++) {
+                    uint32_t* id = ev + 1 + 2 * k;
+                    DWORD old;
+                    if (*id == CUT_CAMERA_EVENT && VirtualProtect(id, 4, PAGE_READWRITE, &old)) *id = DRIVING_CAMERA_EVENT;
+                }
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return Traversal_orig(graph, container, key);
+}
+#if EA_DOORDIAG
+typedef void (*DoorEnterFn)(void* proxy, void* x);
+typedef bool (*DoAct2Fn)(void* model, const uint32_t* a, const uint32_t* b);
+typedef bool (*DoAct1Fn)(void* model, const uint32_t* a);
+typedef bool (*DoActMod3Fn)(void* model, const uint32_t* a, const uint32_t* b, const uint32_t* c);
+typedef bool (*DoActionFn)(void* rules, const uint32_t* a);
+static DoorEnterFn DoorGraph_orig, DoorExit_orig, DoorNode_orig;
+static DoAct2Fn DoAct2_orig, DoActMod2_orig;
+static DoAct1Fn DoAct1_orig;
+static DoActMod3Fn DoActMod3_orig;
+static DoActionFn DoAction_orig;
+static void DoorGraph_hook(void* proxy, void* entry) {
+    g_doorStart = GetTickCount64();
+    DOORLOG("DOORDIAG ENTER GRAPH entry %p state %08X name %08X", entry, H32((uint8_t*)entry + 0x24), H32((uint8_t*)entry + 0x2C));
+    DoorGraph_orig(proxy, entry);
+}
+static void DoorExit_hook(void* proxy, void* ex) {
+    g_doorStart = GetTickCount64();
+    DOORLOG("DOORDIAG EXIT exit %p state %08X name %08X", ex, H32((uint8_t*)ex + 0x24), H32((uint8_t*)ex + 0x2C));
+    DoorExit_orig(proxy, ex);
+}
+static void DoorNode_hook(void* proxy, void* node) {
+    if (DoorWindow()) DOORLOG("DOORDIAG   node %p name %08X (+%llu ms)", node, H32((uint8_t*)node + 8), GetTickCount64() - g_doorStart);
+    DoorNode_orig(proxy, node);
+}
+static bool DoAct2_hook(void* m, const uint32_t* a, const uint32_t* b) {
+    bool r = DoAct2_orig(m, a, b);
+    if (DoorWindow()) DOORLOG("DOORDIAG   DoAct %08X, %08X on model %p -> %d (+%llu ms)", H32(a), H32(b), m, r, GetTickCount64() - g_doorStart);
+    return r;
+}
+static bool DoAct1_hook(void* m, const uint32_t* a) {
+    bool r = DoAct1_orig(m, a);
+    if (DoorWindow()) DOORLOG("DOORDIAG   DoAct %08X on model %p -> %d (+%llu ms)", H32(a), m, r, GetTickCount64() - g_doorStart);
+    return r;
+}
+static bool DoActMod3_hook(void* m, const uint32_t* a, const uint32_t* b, const uint32_t* c) {
+    bool r = DoActMod3_orig(m, a, b, c);
+    if (DoorWindow()) DOORLOG("DOORDIAG   DoActAndModify %08X, %08X, %08X on model %p -> %d (+%llu ms)", H32(a), H32(b), H32(c), m, r, GetTickCount64() - g_doorStart);
+    return r;
+}
+static bool DoActMod2_hook(void* m, const uint32_t* a, const uint32_t* b) {
+    bool r = DoActMod2_orig(m, a, b);
+    if (DoorWindow()) DOORLOG("DOORDIAG   DoActAndModify %08X, %08X on model %p -> %d (+%llu ms)", H32(a), H32(b), m, r, GetTickCount64() - g_doorStart);
+    return r;
+}
+static bool DoAction_hook(void* rules, const uint32_t* a) {
+    bool r = DoAction_orig(rules, a);
+    if (DoorWindow()) DOORLOG("DOORDIAG   DoAction %08X on rules %p -> %d (+%llu ms)", H32(a), rules, r, GetTickCount64() - g_doorStart);
+    return r;
+}
+// CVehiclePart: +0x224 name hash, +0x231 state, +0x22d..+0x230 flags (+0x22f bit 0 auto lock, bit 1 hinge enabled when unlocked),
+// +0x1e8 CPhysicsHinge*, +0x1fc / +0x200 unlocked min / max angle, +0x68 matrix (translation +0x98)
+typedef void (*PartSetStateFn)(void* part, int state);
+typedef void (*PartVoidFn)(void* part);
+typedef void (*PartUnlockFn)(void* part, bool b, void* v);
+typedef void (*PartPreSimFn)(void* part, float dt);
+typedef float (*FloatOfFn)(void* o);
+typedef bool (*BoolOfFn)(void* o);
+static PartSetStateFn PartSetState_orig;
+static PartVoidFn PartLock_orig;
+static PartUnlockFn PartUnlock_orig;
+static PartPreSimFn PartPreSim_orig;
+static const FloatOfFn HingeGetAngle = (FloatOfFn)0x140848710, HingeMin = (FloatOfFn)0x14083FDE0, HingeMax = (FloatOfFn)0x14083FDF0,
+                       AnimHingeAngle = (FloatOfFn)0x1405E0670;
+static const BoolOfFn HingeEnabled = (BoolOfFn)0x140848610;
+static uint32_t g_hDoorL, g_hDoorR;
+static volatile LONG g_partLines;
+#define PARTLOG(...) do { if (InterlockedIncrement(&g_partLines) <= 20000) LogLine(__VA_ARGS__); } while (0)
+static const char* DoorSide(void* part) {             // the Land Mover's doors only: their bind matrix (+0xa8) is > 2.5 m up
+    uint32_t h = H32((uint8_t*)part + 0x224);
+    if (h != g_hDoorL && h != g_hDoorR) return nullptr;
+    float y = 0;
+    __try { y = *(float*)((uint8_t*)part + 0xa8 + 0x34); } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+    if (y < 2.5f) return nullptr;
+    return h == g_hDoorL ? "LEFT " : "RIGHT";
+}
+static void PartSetState_hook(void* part, int state) {
+    const char* side = DoorSide(part);
+    uint8_t before = 0xFF;
+    __try { before = *((uint8_t*)part + 0x231); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    PartSetState_orig(part, state);
+    if (side) {
+        uint8_t after = 0xFF;
+        __try { after = *((uint8_t*)part + 0x231); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        PARTLOG("PARTDIAG %s door %p SetState(%d): %u -> %u, from %p", side, part, state, before, after, _ReturnAddress());
+    }
+}
+static void PartLock_hook(void* part) {
+    if (const char* side = DoorSide(part)) PARTLOG("PARTDIAG %s door %p LockPart, from %p", side, part, _ReturnAddress());
+    PartLock_orig(part);
+}
+static void PartUnlock_hook(void* part, bool b, void* v) {
+    if (const char* side = DoorSide(part)) PARTLOG("PARTDIAG %s door %p UnlockPart(%d), from %p", side, part, b, _ReturnAddress());
+    PartUnlock_orig(part, b, v);
+}
+struct DoorSeen { void* part; int state; uint32_t flags; float angle, anim; ULONGLONG t; };
+static DoorSeen g_seen[8];
+static void PartPreSim_hook(void* part, float dt) {
+    PartPreSim_orig(part, dt);
+    const char* side = DoorSide(part);
+    if (!side) return;
+    __try {
+        uint8_t* b = (uint8_t*)part;
+        int state = b[0x231];
+        uint32_t flags = *(uint32_t*)(b + 0x22c);
+        void* hinge = *(void**)(b + 0x1e8);
+        float angle = hinge ? HingeGetAngle(hinge) : -99.f, mn = hinge ? HingeMin(hinge) : 0, mx = hinge ? HingeMax(hinge) : 0;
+        bool en = hinge ? HingeEnabled(hinge) : false;
+        float anim = AnimHingeAngle(part);
+        DoorSeen* d = nullptr;
+        for (auto& x : g_seen) if (x.part == part) { d = &x; break; }
+        if (!d) for (auto& x : g_seen) if (!x.part) { x.part = part; x.state = -1; d = &x; break; }
+        if (!d) return;
+        ULONGLONG now = GetTickCount64();
+        bool changed = state != d->state || flags != d->flags || fabsf(angle - d->angle) > 0.08f || fabsf(anim - d->anim) > 0.08f;
+        if (!changed || (now - d->t < 250 && state == d->state && flags == d->flags)) return;
+        PARTLOG("PARTDIAG %s door %p state %d flags %08X hinge %p enabled %d angle %.3f (min %.3f max %.3f) anim angle %.3f at %.2f %.2f %.2f",
+            side, part, state, flags, hinge, en, angle, mn, mx, anim, *(float*)(b + 0x98), *(float*)(b + 0x9c), *(float*)(b + 0xa0));
+        d->state = state; d->flags = flags; d->angle = angle; d->anim = anim; d->t = now;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+static void InstallPartDiag() {
+    const IMAGE_NT_HEADERS* nt = (const IMAGE_NT_HEADERS*)((uint8_t*)GetModuleHandleA(nullptr) +
+        ((IMAGE_DOS_HEADER*)GetModuleHandleA(nullptr))->e_lfanew);
+    if (nt->FileHeader.TimeDateStamp != 0x566520B2) { LogLine("PARTDIAG: not the GOG build, off"); return; }
+    g_hDoorL = Jenkins("vpart_door_l"); g_hDoorR = Jenkins("vpart_door_r");
+    struct { uintptr_t f; void* hook; void** orig; const char* name; } h[] = {
+        { 0x1405E8140, (void*)PartSetState_hook, (void**)&PartSetState_orig, "CVehiclePart::SetState" },
+        { 0x1405E0A60, (void*)PartLock_hook, (void**)&PartLock_orig, "CVehiclePart::LockPart" },
+        { 0x1405E07B0, (void*)PartUnlock_hook, (void**)&PartUnlock_orig, "CVehiclePart::UnlockPart" },
+        { 0x1405EAE10, (void*)PartPreSim_hook, (void**)&PartPreSim_orig, "CVehiclePart::UpdatePreSim" },
+    };
+    for (auto& x : h) {
+        MH_STATUS st = MH_CreateHook((LPVOID)x.f, x.hook, x.orig);
+        if (st == MH_OK) st = MH_EnableHook((LPVOID)x.f);
+        LogLine("PARTDIAG hook %s: %s", x.name, MH_StatusToString(st));
+    }
+}
+static void InstallDoorDiag() {
+    InstallPartDiag();
+    struct { int sig; void* hook; void** orig; } h[] = {
+        { SIG_ENTERGRAPH, (void*)DoorGraph_hook, (void**)&DoorGraph_orig },
+        { SIG_ENTEREXIT, (void*)DoorExit_hook, (void**)&DoorExit_orig },
+        { SIG_ENTERNODE, (void*)DoorNode_hook, (void**)&DoorNode_orig },
+        { SIG_DOACT2, (void*)DoAct2_hook, (void**)&DoAct2_orig },
+        { SIG_DOACT1, (void*)DoAct1_hook, (void**)&DoAct1_orig },
+        { SIG_DOACTMOD3, (void*)DoActMod3_hook, (void**)&DoActMod3_orig },
+        { SIG_DOACTMOD2, (void*)DoActMod2_hook, (void**)&DoActMod2_orig },
+        { SIG_DOACTION, (void*)DoAction_hook, (void**)&DoAction_orig },
+    };
+    for (auto& x : h) {
+        uintptr_t f = g_sigs[x.sig].resolved;
+        MH_STATUS st = MH_ERROR_NOT_EXECUTABLE;
+        if (f) { st = MH_CreateHook((LPVOID)f, x.hook, x.orig); if (st == MH_OK) st = MH_EnableHook((LPVOID)f); }
+        LogLine("DOORDIAG hook %s: %s", g_sigs[x.sig].name, f ? MH_StatusToString(st) : "not found");
+    }
+}
+#endif
+static void InstallFullEntry() {
+    g_hCutEntryModifier = Jenkins("MOD_CUT_ENTRY");
+    uintptr_t mod = g_sigs[SIG_RULESETMOD].resolved, trav = g_sigs[SIG_TRAVERSALEVENTS].resolved;
+    if (!mod || !trav) { LogLine("full vehicle entry: not installed (functions not found)"); return; }
+    MH_STATUS a = MH_CreateHook((LPVOID)mod, (LPVOID)RuleSetMod_hook, (LPVOID*)&RuleSetMod_orig);
+    if (a == MH_OK) a = MH_EnableHook((LPVOID)mod);
+    MH_STATUS b = MH_CreateHook((LPVOID)trav, (LPVOID)Traversal_hook, (LPVOID*)&Traversal_orig);
+    if (b == MH_OK) b = MH_EnableHook((LPVOID)trav);
+    LogLine("full vehicle entry (Dune Vessel Carrier): modifier %s, enter event %s", MH_StatusToString(a), MH_StatusToString(b));
+}
+
+#if EA_ENTERDIAG
+// Names: CInteraction +0x20 = hash of its name; CInteractionGraphEntry / Exit +0x2C = hash of its name, +0x24 = hash of its
+// animation state (S_ENTER_...): HashString = Jenkins (CInteraction::SetProperties, CInteractionGraph::SetEntryProperties /
+// SetExitProperties). They are shown through the names of the Dune Vessel Carrier's and the Big Chief Chariot's interactions.
+// CInteractionScriptCondition keeps its script path inline at +0x90.
+static const char* const ENTER_NAMES[] = {
+    "1.vehicle_speed_condition", "AL0_PullOut_Driver", "MOD_CUT_ENTRY", "MOD_DO_JUMP_TRANSITIONS", "AnimationLayer", "AnimationLayer1", "AnimationLayer2",
+    "AnimationLayer3", "ClearPath At End", "ClearPath To End", "ClearPathAtAbandonPhysicsStart",
+    "ClearPathAtAbandonPhysicsStartSlightlyForwardAndBehind", "ClearPathExtractedToEnd", "ClearPathForBoarder",
+    "ClearPathToAbandonPhysicsStart", "ClearPathToExtracted", "Condition", "Condition1", "Condition2",
+    "Extract.AnimationLayer", "Extract.InteractionGraph", "Extract.InteractionGraphPointNode1", "Extract.InteractionTrigger",
+    "Extract.LinkedEconomyResource", "Pour.Interaction", "ResetModel3", "S_BOARDED_CORNER_FRONT_LEFT_JUMP_OFF_START",
+    "S_BOARDED_CORNER_FRONT_RIGHT_JUMP_OFF_START", "S_BOARDED_ROOF_JUMP_OFF_START", "S_BOARD_FROM_GROUND_CORNER_FRONT_LEFT",
+    "S_BOARD_FROM_GROUND_CORNER_FRONT_RIGHT", "S_BOARD_FROM_GROUND_DOOR_LEFT", "S_BOARD_FROM_GROUND_HOOD_FRONT_LEFT",
+    "S_BOARD_FROM_GROUND_HOOD_FRONT_RIGHT", "S_DRIVER_ABANDON_RIGHT", "S_DRIVER_EXIT_FORWARD", "S_DRIVER_EXIT_LEFT",
+    "S_DRIVER_EXIT_RIGHT", "S_DRIVE_CAR", "S_ENTER_VEHICLE_FROM_GROUND_LEFT", "S_ENTER_VEHICLE_FROM_GROUND_LEFT_NODOOR",
+    "S_ENTER_VEHICLE_FROM_GROUND_RIGHT", "S_ENTER_VEHICLE_FROM_GROUND_RIGHT_NODOOR", "S_FINISH_FILL", "S_INSTANT_REFUEL",
+    "S_INSTANT_REPAIR", "S_LAND_CORNER_BACK_LEFT", "S_LAND_CORNER_BACK_RIGHT", "S_LAND_CORNER_FRONT_LEFT",
+    "S_LAND_CORNER_FRONT_RIGHT", "S_LAND_DOOR_LEFT", "S_LAND_DOOR_RIGHT", "S_LAND_HOOD_LEFT_FRONT", "S_LAND_HOOD_RIGHT_FRONT",
+    "S_LAND_ROOF_FRONT", "S_LAND_ROOF_LEFT", "S_LAND_ROOF_RIGHT", "S_MOVE_TO_FILL", "S_PASSENGER_EXIT_LEFT",
+    "S_PASSENGER_SEAT_IDLE", "S_PULL_CHARACTER_FROM_SEAT_LEFT", "S_PULL_CHARACTER_FROM_SEAT_LEFT_NODOOR",
+    "S_PULL_CHARACTER_FROM_SEAT_RIGHT", "S_PULL_CHARACTER_FROM_SEAT_RIGHT_NODOOR", "SetContextFlag", "SetNodeDriverSeat",
+    "allow.entry.from.ground", "economy_resource.fuel.interaction", "economy_resource.fuel.interaction_LS",
+    "economy_resource.fuel.interaction_RS", "entry.corner.back.left", "entry.corner.back.right", "entry.corner.front.left",
+    "entry.corner.front.left.from.ground", "entry.corner.front.right", "entry.corner.front.right.from.ground", "entry.default",
+    "entry.door.left", "entry.door.left.from.ground", "entry.door.right", "entry.hijack.driver", "entry.hijack.passenger",
+    "entry.hood.left.front", "entry.hood.left.front.from.ground", "entry.hood.right.front",
+    "entry.hood.right.front.from.ground", "entry.nodoor.driver", "entry.nodoor.hijack.driver", "entry.nodoor.hijack.passenger",
+    "entry.nodoor.passenger", "entry.pour_jerrycan", "entry.roof.front", "entry.roof.left", "entry.roof.right", "exit",
+    "exit.abandon", "exit.driver", "exit.driver_forward", "exit.driver_passenger", "exit.passenger", "exit5", "exit6", "exit7",
+    "fuel_not_full", "graph", "health_not_full", "interaction", "interaction.block_empty_parry",
+    "interaction.board.from.ground", "interaction.entry", "interaction.exit", "interaction.fail.back.hold",
+    "interaction.pull.out.driver", "interaction.refuel", "interaction.repair", "interaction.teleport.driverseat",
+    "interaction.teleport.max.to.driverseat", "interaction.teleport.passengerseat", "interaction_context.boarding_targets",
+    "interaction_context.repair_refuel", "interaction_context.seats", "is.door.locked", "is.entry.on.player.vehicle",
+    "is_driving_enabled", "is_vehicle_unlocked_for_player", "message_start_filling", "message_stop_filling", "no_driver",
+    "point.back.fail.to.hang.left", "point.back.fail.to.hang.right", "point.driver", "point.driver.hijack", "point.hood.left",
+    "point.hood.right", "point.land.corner.back.left", "point.land.corner.back.right", "point.land.corner.front.left",
+    "point.land.corner.front.right", "point.land.door.left", "point.land.door.right", "point.land.hood.left.front",
+    "point.land.hood.right.front", "point.land.roof.front", "point.land.roof.left", "point.land.roof.right", "point.passenger",
+    "point.passenger.hijack", "point.roof", "refuel_trigger", "repair_node", "repair_refuel_node", "repair_trigger",
+    "transition.to.corner.front.left", "transition.to.corner.front.right", "transition.to.hood_left",
+    "transition.to.hood_right", "transition.to.point.driver", "transition.to.point.passenger", "transition.to.roof",
+    "trigger.corner.back.left", "trigger.corner.back.right", "trigger.corner.front.left", "trigger.corner.front.right",
+    "trigger.door.left", "trigger.door.right", "trigger.driver", "trigger.hood.left.front", "trigger.hood.right.front",
+    "trigger.near_car", "trigger.passenger", "trigger.roof.front", "trigger.roof.left", "trigger.roof.right",
+    "upright_condition",
+};
+static uint32_t g_enterHash[sizeof ENTER_NAMES / sizeof *ENTER_NAMES];
+static const char* HashName(uint32_t h, char* buf, size_t cap) {
+    for (size_t i = 0; i < sizeof ENTER_NAMES / sizeof *ENTER_NAMES; i++)
+        if (g_enterHash[i] == h) return ENTER_NAMES[i];
+    _snprintf_s(buf, cap, _TRUNCATE, "#%08X", h);
+    return buf;
+}
+static uint32_t U32At(const void* o, int off) {
+    __try { return *(const uint32_t*)((const uint8_t*)o + off); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+static void EdgeName(const void* o, char* out, size_t cap) {        // entry / exit: "name [state] modifier"
+    char a[16], b[16], c[16];
+    uint32_t m = U32At(o, 0x28);
+    _snprintf_s(out, cap, _TRUNCATE, "%s [%s]%s%s", HashName(U32At(o, 0x2C), a, sizeof a), HashName(U32At(o, 0x24), b, sizeof b),
+        m ? " " : "", m ? HashName(m, c, sizeof c) : "");
+}
+static void ScriptName(const void* o, char* out, size_t cap) {
+    out[0] = 0;
+    __try {
+        const char* c = (const char*)o + 0x90;
+        if (!strncmp(c, "scripts/", 8)) { const char* sl = strrchr(c, '/'); strncpy_s(out, cap, sl ? sl + 1 : c, _TRUNCATE); }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+static volatile LONG g_enterLines;
+#define ENTERLOG(...) do { if (InterlockedIncrement(&g_enterLines) <= 4000) LogLine(__VA_ARGS__); } while (0)
+static ULONGLONG g_enterStart;                       // tick of the last ENTER GRAPH / EXIT taken
+static thread_local void* t_entry;                  // inside CInteractionGraphEntry::EvaluateConditions
+struct LastResult { const void* obj; bool r; };
+static LastResult g_last[4096];
+static bool Changed(const void* obj, bool r) {        // log a condition / entry only when its result changes
+    size_t h = ((uintptr_t)obj >> 4) & 4095;
+    for (size_t i = 0; i < 4096; i++) {
+        LastResult& e = g_last[(h + i) & 4095];
+        if (e.obj == obj) { if (e.r == r) return false; e.r = r; return true; }
+        if (!e.obj) { e.obj = obj; e.r = r; return true; }
+    }
+    return true;
+}
+typedef bool (*EvalFn)(void* self, void* proxy);
+typedef void (*EnterFn)(void* proxy, void* node);
+typedef void (*ActivateFn)(void* self, void* proxy, uint64_t x);
+static EvalFn EntryEval_orig, ClearPathEval_orig, ScriptCondEval_orig;
+static EnterFn EnterGraph_orig, EnterExit_orig;
+static ActivateFn ActivateComp_orig;
+static bool EntryEval_hook(void* self, void* proxy) {
+    void* prev = t_entry; t_entry = self;
+    bool r = EntryEval_orig(self, proxy);
+    t_entry = prev;
+    if (Changed(self, r)) { char n[200]; EdgeName(self, n, sizeof n); ENTERLOG("ENTERDIAG entry %p %s -> %s", self, n, r ? "valid" : "INVALID"); }
+    return r;
+}
+static bool CondLog(const char* kind, void* self, bool r) {
+    if (Changed(self, r)) {
+        char n[128] = "";
+        if (kind[0] == 's') ScriptName(self, n, sizeof n);
+        ENTERLOG("ENTERDIAG   %s %p %s (entry %p) -> %s", kind, self, n, t_entry, r ? "pass" : "FAIL");
+    }
+    return r;
+}
+static bool ClearPathEval_hook(void* self, void* proxy) { return CondLog("clear path", self, ClearPathEval_orig(self, proxy)); }
+static bool ScriptCondEval_hook(void* self, void* proxy) { return CondLog("script condition", self, ScriptCondEval_orig(self, proxy)); }
+static uint32_t g_hCutEntry;
+static volatile ULONGLONG g_cutEntryStart;             // tick of the last entry whose MOD_CUT_ENTRY was skipped
+// The modifier (entry +0x28, node +0x10) is cleared while the game enters, then put back: the graph is shared by every car of the kind.
+static bool SkipCutEntry(void* o, int off) {
+    __try {
+        uint32_t* m = (uint32_t*)((uint8_t*)o + off);
+        if (*m == g_hCutEntry) { *m = 0; return true; }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return false;
+}
+static void RestoreCutEntry(void* o, int off) {
+    __try { *(uint32_t*)((uint8_t*)o + off) = g_hCutEntry; } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+static void EnterGraph_hook(void* proxy, void* entry) {
+    char n[200]; EdgeName(entry, n, sizeof n);
+    g_enterStart = GetTickCount64();
+    bool cut = SkipCutEntry(entry, 0x28);
+    if (cut) g_cutEntryStart = GetTickCount64();
+    ENTERLOG("ENTERDIAG ENTER GRAPH by entry %p %s%s", entry, n, cut ? "  (MOD_CUT_ENTRY skipped)" : "");
+    EnterGraph_orig(proxy, entry);
+    if (cut) RestoreCutEntry(entry, 0x28);
+}
+static void EnterExit_hook(void* proxy, void* ex) {
+    char n[200]; EdgeName(ex, n, sizeof n);
+    g_enterStart = GetTickCount64();
+    ENTERLOG("ENTERDIAG EXIT taken %p %s", ex, n);
+    EnterExit_orig(proxy, ex);
+}
+static uint32_t g_hEntry, g_hExit, g_hTeleDriver, g_hTelePassenger, g_hTeleMax;
+static void ActivateComp_hook(void* self, void* proxy, uint64_t x) {
+    uint32_t h = U32At(self, 0x20);
+    bool tele = h == g_hTeleDriver || h == g_hTelePassenger || h == g_hTeleMax;
+    static void* lastSelf; static ULONGLONG lastStart;  // interaction.entry / exit run every frame near a car: once per entry or exit
+    bool once = (h == g_hEntry || h == g_hExit) && (self != lastSelf || g_enterStart != lastStart);
+    if (once) { lastSelf = self; lastStart = g_enterStart; }
+    if (tele || once || Changed(self, true)) {         // the others: first run only (some run every frame)
+        char b[16];
+        ENTERLOG("ENTERDIAG interaction runs %p %s%s (+%llu ms)", self, HashName(h, b, sizeof b),
+            tele ? "  <-- TELEPORT" : "", GetTickCount64() - g_enterStart);
+    }
+    ActivateComp_orig(self, proxy, x);
+}
+typedef void (*EnterNodeFn)(void* proxy, void* node);
+static EnterNodeFn EnterNode_orig;
+static void EnterNode_hook(void* proxy, void* node) {
+    char a[16], b[16];
+    bool cut = SkipCutEntry(node, 0x10);
+    ENTERLOG("ENTERDIAG   node reached %p %s / %s%s (+%llu ms)", node, HashName(U32At(node, 8), a, sizeof a),
+        HashName(U32At(node, 0x2C), b, sizeof b), cut ? "  (MOD_CUT_ENTRY skipped)" : "", GetTickCount64() - g_enterStart);
+    EnterNode_orig(proxy, node);
+    if (cut) RestoreCutEntry(node, 0x10);
+}
+static bool NearEnterExit() { return GetTickCount64() - g_enterStart < 8000; }
+static void StackText(char* out, size_t cap) {            // return addresses, exe ones as AVAMain+RVA
+    void* fr[14] = {};
+    USHORT n = RtlCaptureStackBackTrace(2, 14, fr, nullptr);
+    size_t used = 0; out[0] = 0;
+    for (USHORT i = 0; i < n; i++) {
+        uintptr_t a = (uintptr_t)fr[i];
+        int w = a >= 0x140000000 && a < 0x142000000 ? _snprintf_s(out + used, cap - used, _TRUNCATE, " %llX", (unsigned long long)a)
+                                                     : _snprintf_s(out + used, cap - used, _TRUNCATE, " ?%p", fr[i]);
+        if (w <= 0) break;
+        used += w;
+    }
+}
+typedef void (*FadeFn)(void* mgr, float amount, const float* color);
+static FadeFn FadeOut_orig, WorldFadeOut_orig;
+static FadeFn FadeIn_orig, WorldFadeIn_orig;
+static void FadeLog(const char* what, float seconds) {    // each call starts a fade (the float is its duration)
+    static volatile LONG lines;
+    if (InterlockedIncrement(&lines) > 300) return;
+    char st[240]; StackText(st, sizeof st);
+    ENTERLOG("ENTERDIAG   %s %.3f s (+%llu ms), from%s", what, seconds, GetTickCount64() - g_enterStart, st);
+}
+static void FadeOut_hook(void* mgr, float t, const float* color) { FadeLog("screen fade OUT", t); FadeOut_orig(mgr, t, color); }
+static void WorldFadeOut_hook(void* mgr, float t, const float* color) { FadeLog("world fade OUT", t); WorldFadeOut_orig(mgr, t, color); }
+static void FadeIn_hook(void* mgr, float t, const float* color) { FadeLog("screen fade in", t); FadeIn_orig(mgr, t, color); }
+static void WorldFadeIn_hook(void* mgr, float t, const float* color) { FadeLog("world fade in", t); WorldFadeIn_orig(mgr, t, color); }
+typedef void (*FadeMsgFn)(void* msg, void* ctx);
+static FadeMsgFn FadeMsg_orig;
+static void FadeMsg_hook(void* msg, void* ctx) {         // msg +0x18 = fade value, +0x1C = colour
+    static volatile LONG lines; static ULONGLONG loggedFor;
+    ULONGLONG start = g_cutEntryStart, now = GetTickCount64();
+    bool skip = start && now - start < 4000;
+    if (skip ? loggedFor != start : InterlockedIncrement(&lines) <= 40) {
+        if (skip) loggedFor = start;
+        float v = 0; __try { v = *(const float*)((const uint8_t*)msg + 0x18); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        ENTERLOG("ENTERDIAG   fade effect %.3f (+%llu ms since the entry)%s", v, now - start, skip ? "  IGNORED (entry with MOD_CUT_ENTRY)" : "");
+    }
+    if (!skip) FadeMsg_orig(msg, ctx);
+}
+struct FadeSample { float screenTime, worldTime, world, screen; uint32_t flags; uint8_t shouldFade; };
+static bool ReadFadeSample(FadeSample& f) {
+    __try {
+        uint8_t* re = *(uint8_t**)0x141711700;
+        if (!re) return false;
+        uint8_t* pem = *(uint8_t**)(re + 0x158);
+        if (!pem) return false;
+        f.screenTime = *(float*)(pem + 0x240); f.worldTime = *(float*)(pem + 0x244);
+        f.flags = *(uint32_t*)(pem + 0x24C);
+        f.world = *(float*)(pem + 0x268); f.screen = *(float*)(pem + 0x278);
+        f.shouldFade = *(uint8_t*)0x14171A3D3;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+static DWORD WINAPI FadeSampler(void*) {
+    FadeSample last = {}; bool have = false;
+    static volatile LONG lines;
+    for (;;) {
+        Sleep(10);
+        if (!g_enterStart || GetTickCount64() - g_enterStart > 6000) { have = false; continue; }
+        FadeSample f;
+        if (!ReadFadeSample(f)) continue;
+        if (have && !memcmp(&f, &last, sizeof f)) continue;
+        if (InterlockedIncrement(&lines) > 800) return 0;
+        ENTERLOG("ENTERDIAG   post effects (+%llu ms): world %.3f screen %.3f | times %.2f/%.2f flags %08X shouldFade %u%s",
+            GetTickCount64() - g_enterStart, f.world, f.screen, f.screenTime, f.worldTime, f.flags, f.shouldFade, have ? "" : "  (first)");
+        last = f; have = true;
+    }
+}
+static void InstallEnterDiag() {
+    for (size_t i = 0; i < sizeof ENTER_NAMES / sizeof *ENTER_NAMES; i++) g_enterHash[i] = Jenkins(ENTER_NAMES[i]);
+    g_hEntry = Jenkins("interaction.entry"); g_hExit = Jenkins("interaction.exit");
+    g_hTeleDriver = Jenkins("interaction.teleport.driverseat"); g_hTelePassenger = Jenkins("interaction.teleport.passengerseat");
+    g_hTeleMax = Jenkins("interaction.teleport.max.to.driverseat");
+    g_hCutEntry = Jenkins("MOD_CUT_ENTRY");
+    struct { int sig; void* hook; void** orig; } h[] = {
+        { SIG_ENTRYEVAL, (void*)EntryEval_hook, (void**)&EntryEval_orig },
+        { SIG_CLEARPATHEVAL, (void*)ClearPathEval_hook, (void**)&ClearPathEval_orig },
+        { SIG_SCRIPTCONDEVAL, (void*)ScriptCondEval_hook, (void**)&ScriptCondEval_orig },
+        { SIG_ENTERGRAPH, (void*)EnterGraph_hook, (void**)&EnterGraph_orig },
+        { SIG_ACTIVATECOMP, (void*)ActivateComp_hook, (void**)&ActivateComp_orig },
+        { SIG_ENTEREXIT, (void*)EnterExit_hook, (void**)&EnterExit_orig },
+        { SIG_ENTERNODE, (void*)EnterNode_hook, (void**)&EnterNode_orig },
+        { SIG_FADEOUT, (void*)FadeOut_hook, (void**)&FadeOut_orig },
+        { SIG_WORLDFADEOUT, (void*)WorldFadeOut_hook, (void**)&WorldFadeOut_orig },
+        { SIG_FADEIN, (void*)FadeIn_hook, (void**)&FadeIn_orig },
+        { SIG_WORLDFADEIN, (void*)WorldFadeIn_hook, (void**)&WorldFadeIn_orig },
+        { SIG_FADEEFFECT, (void*)FadeMsg_hook, (void**)&FadeMsg_orig },
+    };
+    if (((IMAGE_NT_HEADERS*)((uint8_t*)GetModuleHandleA(nullptr) + ((IMAGE_DOS_HEADER*)GetModuleHandleA(nullptr))->e_lfanew))
+            ->FileHeader.TimeDateStamp == 0x566520B2) {
+        CloseHandle(CreateThread(nullptr, 0, FadeSampler, nullptr, 0, nullptr));
+        LogLine("ENTERDIAG post-effect sampler started (GOG)");
+    } else LogLine("ENTERDIAG post-effect sampler: not the GOG build, off");
+    for (auto& x : h) {
+        uintptr_t f = g_sigs[x.sig].resolved;
+        MH_STATUS st = MH_ERROR_NOT_EXECUTABLE;
+        if (f) { st = MH_CreateHook((LPVOID)f, x.hook, x.orig); if (st == MH_OK) st = MH_EnableHook((LPVOID)f); }
+        LogLine("ENTERDIAG hook %s: %s", g_sigs[x.sig].name, f ? MH_StatusToString(st) : "not found");
+    }
+}
+#endif
 
 static void InstallMod() {
     bool ok = true;
+    auto base = (uintptr_t)GetModuleHandleA(nullptr);
+    unsigned stamp = ((const IMAGE_NT_HEADERS*)(base + ((const IMAGE_DOS_HEADER*)base)->e_lfanew))->FileHeader.TimeDateStamp;
+    LogLine("game build: %s; code in %d region(s)%s", stamp == 0x566520B2u ? "GOG (the one this was made on)" : stamp == STEAM_EXE_TIMESTAMP ?
+        "Steam" : "not seen by the author -- please report how it works", g_scanRegions, g_steamFormsAllowed ? ", Steam forms allowed" : "");
     for (int i = 0; i < SIG_COUNT; i++) {
-        bool found = ScanPattern(g_sigs[i]);
-        LogLine("  %-40s %s (matches %d)%s", g_sigs[i].name, found ? "OK" : "--", g_sigs[i].matches,
+        if (IsDiagSig(i)) continue;
+        bool found = ScanPatternText(g_sigs[i], g_sigs[i].pattern);
+        g_sigSteamForm[i] = false;
+        if (!found && !g_sigs[i].matches && SteamFormOf(i)) found = g_sigSteamForm[i] = ScanPatternText(g_sigs[i], SteamFormOf(i));
+        LogLine("  %-40s %s (matches %d)%s%s", g_sigs[i].name, found ? "OK" : "--", g_sigs[i].matches, g_sigSteamForm[i] ? ", Steam form" : "",
             g_sigs[i].alreadyHooked ? " -- already hooked by another mod, chaining behind it" : "");
         if (!found && g_sigs[i].required) ok = false;
     }
@@ -1099,6 +2114,17 @@ static void InstallMod() {
     }
     for (int i = 0; i < TEXT_COUNT; i++) g_texts[i].id = Jenkins(g_texts[i].key);
     InstallRaceTrophyHook();
+    InstallOwnCarHooks();
+    InstallFullEntry();
+#if EA_DOORDIAG
+    InstallDoorDiag();
+#endif
+#if EA_MINEDIAG
+    InstallMineDiag();
+#endif
+#if EA_ENTERDIAG
+    InstallEnterDiag();
+#endif
     {
         uintptr_t site = g_sigs[SIG_GARAGESTATE].resolved;              // mov rax,[rip+disp32]
         g_garageStateVar = (void**)(site + 7 + *(int32_t*)(site + 3));
