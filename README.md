@@ -8,8 +8,9 @@ vehicle collection.
 
 ## What's new in 0.9.2-beta1
 
-**This version is for GOG only.** Steam is not supported yet (see
-*Requirements*): don't install it on the Steam version.
+**Two packages: GOG and Steam.** Download the one for your version of the
+game: their `dropzone` files are built from each version's own game data, and
+they don't mix (see *Requirements*).
 
 ### Three new cars to drive
 
@@ -42,13 +43,12 @@ counts as its own car.
 * The Death Run *Choose Vehicle* screen and the "Built!" pop-up show the
   pictures of the four new Archangels correctly.
 
-### Correction about Steam
+### Steam, for real this time
 
 Version 0.9.1-beta2 said Steam "should work". **It never did:** the Steam
 executable has no `.text` section, and the mod switched itself off on Steam
-right at the start. The game functions it needs have since been found in a
-memory copy of the running Steam game, but the Steam version of the game data
-differs from GOG's. A Steam package will follow once it has been tested there.
+right at the start. 0.9.2 finds the game functions in the Steam executable and
+comes with its own Steam package, tested on the Steam version.
 
 ## The new Archangels
 
@@ -102,7 +102,8 @@ automatically from its build:
 ## Installation
 
 1. Copy everything in this package into your Mad Max folder (the one with
-   `AVAMain.exe`), merging the `scripts` and `dropzone` folders.
+   `AVAMain.exe` on GOG, `MadMax.exe` on Steam), merging the `scripts` and
+   `dropzone` folders.
 2. `dinput8.dll` is the Ultimate ASI Loader. If you already have it from
    another mod, keep yours.
 3. Start the game. `scripts\EnhancedArchangels.log` shows what the mod found.
@@ -113,9 +114,12 @@ keeps its parts.
 
 ## Requirements and compatibility
 
-* Made and tested on the **GOG** version only. **Not for Steam yet**: the
-  files under `dropzone` are built from GOG's game data, and on Steam the
-  Archangel table alone would crash the garage.
+* Made on the **GOG** version and tested on both **GOG** and **Steam**. Use
+  the package for your version: the Steam package has a marker file,
+  `scripts\EnhancedArchangels_steam.txt`, and on Steam the mod stays off
+  without it (its log says so). The Steam package also carries the entity
+  files of the Grime Reaper and the Chariot loose in the dropzone, because the
+  Steam version's own patch files would take their place.
 * *The Ripper* content, for three of the new Archangels.
 * It replaces, through the dropzone, the Archangel table
   (`vehicles/archetypes.xlsc`), the garage and Collectibles screens

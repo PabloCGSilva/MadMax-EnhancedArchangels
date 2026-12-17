@@ -55,6 +55,12 @@
 // locked, it swung free): each door part's state machine (CVehiclePart::SetState 0 locked / 1 opened by the animation through the
 // hinge motor / 2 unlocked free / 3 disconnected, LockPart, UnlockPart) and, from CVehiclePart::UpdatePreSim, its state, flags,
 // hinge angle and limits and the animation's hinge angle, on change. Fixed GOG addresses (timestamp checked).
+// EA_STEAMDIAG 1: the Steam test of the 0.9.2 package (2026-12-17) crashed as soon as the Grime Reaper's or the Big Chief
+// Chariot's container loaded (choose vehicle in a stronghold): write to [0+0x20] in a setter called by
+// CAnimationRuleSystem::SetStateMachineInstance (Steam 0x1422A4B20) from CAnimatedModel::InitializeRuleSystems (Steam
+// 0x142345DA0): an animation layer without a state machine instance. Logs every model whose layers have one missing (each
+// layer's 0x30-byte record) and skips that layer instead of crashing. Fixed Steam addresses, bytes checked.
+#define EA_STEAMDIAG 0
 #define EA_VERSION "0.9.2-beta1"
 
 // ---------------------------------------------------------------- logging --
@@ -1098,14 +1104,23 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
     {
         auto base = (uintptr_t)GetModuleHandleA(nullptr);
         auto nt = (const IMAGE_NT_HEADERS*)(base + ((const IMAGE_DOS_HEADER*)base)->e_lfanew);
-        char path[MAX_PATH];
-        GetModuleFileNameA(NULL, path, MAX_PATH);
-        char* slash = strrchr(path, '\\'); if (slash) slash[1] = 0;
-        strcat_s(path, "scripts\\steam_try.txt");
-        // 0.9.2-beta1 ships GOG data only: the Steam forms (checked on a dump, not yet in a Steam game) stay off unless
-        // scripts\steam_try.txt exists (the Steam test), on any build
-        g_steamFormsAllowed = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
-        (void)nt;
+        char dir[MAX_PATH], path[MAX_PATH];
+        GetModuleFileNameA(NULL, dir, MAX_PATH);
+        char* slash = strrchr(dir, '\\'); if (slash) slash[1] = 0;
+        // The GOG and Steam packages carry different game data (containers built from each one's archives). On the Steam build
+        // the mod runs only with the Steam package's marker, scripts\EnhancedArchangels_steam.txt; scripts\steam_try.txt
+        // allows the Steam forms on any build (tests).
+        snprintf(path, MAX_PATH, "%sscripts\\steam_try.txt", dir);
+        bool tryFile = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
+        snprintf(path, MAX_PATH, "%sscripts\\EnhancedArchangels_steam.txt", dir);
+        bool steamPackage = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
+        bool steamExe = nt->FileHeader.TimeDateStamp == STEAM_EXE_TIMESTAMP;
+        g_steamFormsAllowed = tryFile || (steamExe && steamPackage);
+        if (steamExe && !g_steamFormsAllowed) {
+            LogLine("this is the Steam version of the game, but the GOG package of the mod is installed: the mod stays off. "
+                    "Install the Steam package (it has scripts\\EnhancedArchangels_steam.txt and its own dropzone files).");
+            return TRUE;
+        }
     }
     MH_Initialize();
     InitializeCriticalSection(&g_installLock);
@@ -1812,6 +1827,68 @@ static void InstallDoorDiag() {
     }
 }
 #endif
+#if EA_STEAMDIAG
+// CAnimatedModel: layer records std::vector at +0x90 / +0x98, 0x30 bytes each (+0 shared_ptr<CStateMachineInstance>, +0x20 the
+// layer's name hash); rule systems at +0x30 (one per layer).
+typedef void (*SetSmiFn)(void* ruleSystem, void** smi, void* arg);
+typedef void (*InitRulesFn)(void* model, const uint32_t* name, void* fn, void* arg);
+static SetSmiFn SetSmi_orig;
+static InitRulesFn InitRules_orig;
+static volatile LONG g_smiNull, g_initLogged;
+static void SetSmi_hook(void* ruleSystem, void** smi, void* arg) {
+    bool null = true;
+    __try { null = !smi || !smi[0]; } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    if (null) {
+        if (InterlockedIncrement(&g_smiNull) <= 60) {
+            uint64_t q[6] = { 0 };
+            __try { for (int k = 0; k < 6; k++) q[k] = ((uint64_t*)smi)[k]; } __except (EXCEPTION_EXECUTE_HANDLER) {}
+            LogLine("STEAMDIAG layer without a state machine instance: rule system %p, record %p: %016llX %016llX %016llX %016llX "
+                    "%016llX %016llX (name hash %08X), from %p -- skipped", ruleSystem, (void*)smi, q[0], q[1], q[2], q[3], q[4], q[5],
+                    (unsigned)(q[4] & 0xFFFFFFFF), _ReturnAddress());
+        }
+        return;
+    }
+    SetSmi_orig(ruleSystem, smi, arg);
+}
+static void InitRules_hook(void* model, const uint32_t* name, void* fn, void* arg) {
+    __try {
+        uint8_t* m = (uint8_t*)model;
+        uint8_t* b = *(uint8_t**)(m + 0x90);
+        uint8_t* e = *(uint8_t**)(m + 0x98);
+        int n = b ? (int)((e - b) / 0x30) : 0, missing = 0;
+        for (int i = 0; i < n && i < 64; i++) if (!*(void**)(b + i * 0x30)) missing++;
+        if (missing && InterlockedIncrement(&g_initLogged) <= 40) {
+            LogLine("STEAMDIAG model %p (name hash %08X) initializes %d layers, %d without a state machine instance:", model,
+                    name ? *name : 0, n, missing);
+            for (int i = 0; i < n && i < 64; i++) {
+                uint64_t* r = (uint64_t*)(b + i * 0x30);
+                LogLine("STEAMDIAG   layer %d: %016llX %016llX %016llX %016llX %016llX %016llX", i, r[0], r[1], r[2], r[3], r[4], r[5]);
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { LogLine("STEAMDIAG exception reading a model's layers"); }
+    InitRules_orig(model, name, fn, arg);
+}
+static void InstallSteamDiag() {
+    auto base = (uintptr_t)GetModuleHandleA(nullptr);
+    if (((const IMAGE_NT_HEADERS*)(base + ((const IMAGE_DOS_HEADER*)base)->e_lfanew))->FileHeader.TimeDateStamp != STEAM_EXE_TIMESTAMP) {
+        LogLine("STEAMDIAG: not the Steam build, off"); return;
+    }
+    static const uint8_t smi[] = { 0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x48, 0x83, 0xEC, 0x20,
+                                   0x48, 0x89, 0xCF, 0x48, 0x8B, 0x49, 0x40 };
+    static const uint8_t init[] = { 0x4C, 0x89, 0x4C, 0x24, 0x20, 0x4C, 0x89, 0x44, 0x24, 0x18, 0x48, 0x89, 0x54, 0x24, 0x10, 0x53, 0x55, 0x56, 0x57 };
+    struct { uintptr_t f; const uint8_t* bytes; size_t n; void* hook; void** orig; const char* name; } h[] = {
+        { 0x1422A4B20, smi, sizeof(smi), (void*)SetSmi_hook, (void**)&SetSmi_orig, "CAnimationRuleSystem::SetStateMachineInstance" },
+        { 0x142345DA0, init, sizeof(init), (void*)InitRules_hook, (void**)&InitRules_orig, "CAnimatedModel::InitializeRuleSystems" },
+    };
+    for (auto& x : h) {
+        bool same = false;
+        __try { same = memcmp((const void*)x.f, x.bytes, x.n) == 0; } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        MH_STATUS st = MH_ERROR_NOT_EXECUTABLE;
+        if (same) { st = MH_CreateHook((LPVOID)x.f, x.hook, x.orig); if (st == MH_OK) st = MH_EnableHook((LPVOID)x.f); }
+        LogLine("STEAMDIAG hook %s: %s", x.name, same ? MH_StatusToString(st) : "bytes differ, not hooked");
+    }
+}
+#endif
 static void InstallFullEntry() {
     g_hCutEntryModifier = Jenkins("MOD_CUT_ENTRY");
     uintptr_t mod = g_sigs[SIG_RULESETMOD].resolved, trav = g_sigs[SIG_TRAVERSALEVENTS].resolved;
@@ -2116,6 +2193,9 @@ static void InstallMod() {
     InstallRaceTrophyHook();
     InstallOwnCarHooks();
     InstallFullEntry();
+#if EA_STEAMDIAG
+    InstallSteamDiag();
+#endif
 #if EA_DOORDIAG
     InstallDoorDiag();
 #endif
