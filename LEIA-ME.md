@@ -1,4 +1,7 @@
-# Mad Max – Enhanced Archangels (v0.9.2-beta1)
+# Mad Max – Enhanced Garage (v0.9.2-beta1)
+
+*O Enhanced Garage se chamava Enhanced Archangels até a 0.9.2. Só o nome mudou: os arquivos continuam com o antigo
+(`scripts\EnhancedArchangels.asi`, `EnhancedArchangels.log`), então instalar por cima da versão anterior continua funcionando.*
 
 Quatro Archangels novos, um bônus para cada Archangel, correções nas telas
 que nunca esperaram mais de dezesseis e, agora, mais nove carros para a sua
