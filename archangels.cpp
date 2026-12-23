@@ -61,7 +61,9 @@
 // 0x142345DA0): an animation layer without a state machine instance. Logs every model whose layers have one missing (each
 // layer's 0x30-byte record) and skips that layer instead of crashing. Fixed Steam addresses, bytes checked.
 #define EA_STEAMDIAG 0
-#define EA_VERSION "0.9.2-beta1"
+// EA_RIGLOG 1: telemetry of the six-wheel trucks (wheels, axles, drawn parts, crane hook, blade contacts); with 0 its hooks stay out.
+#define EA_RIGLOG 0
+#define EA_VERSION "0.9.3-beta1"
 
 // ---------------------------------------------------------------- logging --
 static char g_logPath[MAX_PATH] = "EnhancedArchangels.log";
@@ -144,11 +146,16 @@ static GameSignature g_sigs[] = {
     { "CAnimatedModel::DoActAndModify(a, b)", "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 49 8B F0 48 8B D9 E8 ?? ?? ?? ??", false, 0, 0, false },
     { "CAnimationRuleSystem::DoAction", "48 89 5C 24 08 57 48 83 EC 20 48 8B F9 48 8B 49 40 48 8B DA E8 ?? ?? ?? ?? 48 8B 4F 40 48 8B D3 E8 ?? ?? ?? ?? 84 C0 74 ?? 48 8B 4F 40 E8 ?? ?? ?? ?? B0 01 48 8B 5C 24 30 48 83 C4 20 5F C3 32 C0", false, 0, 0, false },
     { "NDeployWreckingBall::ReleaseWreckingBall", "48 8B C4 55 57 41 54 41 55 41 56 48 8D 68 C8 48 81 EC 10 01 00 00 48 C7 45 90 FE FF FF FF 48 89 58 18 48 89 70 20 0F 29", false, 0, 0, false },
+    // more than four wheels (CVehicle::SetPropertiesPhysicsResources, CPhysicsVehicleChassis::SetNbWheels / SetNbAxles), GOG forms
+    { "CVehicle::SetPropertiesParts", "48 8B C4 55 56 57 41 54 41 55 41 56 41 57 48 81 EC 60 01 00 00 48 C7 44 24 50 FE FF FF FF", false, 0, 0, false },
+    { "CPhysicsVehicleChassis::CPhysicsVehicleChassis", "4C 8B DC 57 48 83 EC 70 48 C7 44 24 30 FE FF FF FF 49 89 5B 10 49 89 73 18", false, 0, 0, false },
+    { "CPhysicsVehicleChassis::SetNbWheels", "40 56 57 41 54 48 83 EC 40 48 C7 44 24 30 FE FF FF FF 48 89 5C 24 68 48 89 6C 24 70 0F B6 F2 48 8B F9 0F B6 81 81 04 00 00", false, 0, 0, false },
+    { "CPhysicsVehicleChassis::SetNbAxles", "40 56 57 41 54 48 83 EC 40 48 C7 44 24 30 FE FF FF FF 48 89 5C 24 68 48 89 6C 24 70 0F B6 F2 48 8B F9 0F B6 81 82 04 00 00", false, 0, 0, false },
 };
 enum { SIG_LOCRAW = 0, SIG_GUIFILL, SIG_GARAGESTATE, SIG_XVMPRINT, SIG_XVMRAISE, SIG_XVMEXCSTR, SIG_RACETROPHYID, SIG_UPDATECACHED,
        SIG_UPDATECACHED_STEAM, SIG_TROPHYLOAD, SIG_TROPHYLOAD_STEAM, SIG_TROPHYRESET, SIG_TROPHYRESET_STEAM, SIG_ENABLETROPHY,
        SIG_ENABLETROPHY_STEAM, SIG_DESTRLOADPART, SIG_CREATEINSTANCE, SIG_DPMLOADPART, SIG_KFPRESIM, SIG_PFXCREATE, SIG_HKACTIVATE, SIG_PFXRESOURCE, SIG_MODELRESOURCE, SIG_GETMODEL, SIG_ENTRYEVAL, SIG_CLEARPATHEVAL, SIG_SCRIPTCONDEVAL, SIG_ENTERGRAPH, SIG_ACTIVATECOMP,
-       SIG_ENTEREXIT, SIG_ENTERNODE, SIG_RULESETMOD, SIG_FADEOUT, SIG_WORLDFADEOUT, SIG_FADEIN, SIG_WORLDFADEIN, SIG_FADEEFFECT, SIG_TRAVERSALEVENTS, SIG_DOACT2, SIG_DOACT1, SIG_DOACTMOD3, SIG_DOACTMOD2, SIG_DOACTION, SIG_RELEASEBALL, SIG_COUNT };
+       SIG_ENTEREXIT, SIG_ENTERNODE, SIG_RULESETMOD, SIG_FADEOUT, SIG_WORLDFADEOUT, SIG_FADEIN, SIG_WORLDFADEIN, SIG_FADEEFFECT, SIG_TRAVERSALEVENTS, SIG_DOACT2, SIG_DOACT1, SIG_DOACTMOD3, SIG_DOACTMOD2, SIG_DOACTION, SIG_RELEASEBALL, SIG_SETPARTS, SIG_CHASSISCTOR, SIG_SETNBWHEELS, SIG_SETNBAXLES, SIG_COUNT };
 // Diagnostic signatures: looked for only in the builds that use them.
 static bool IsDiagSig(int i) {
     switch (i) {
@@ -398,6 +405,12 @@ static ModText g_texts[] = {
     { "land_mover_desc",
       "Scrotus's rolling fortress: sixty tons of iron, plough and tanks, a throne on top and a car for a hood ornament. "
       "Nothing on the road is too heavy to push aside.", 0 },
+    // the truck wreck (backlog 38) on the garage's Dune Vessel Carrier with a third axle
+    { "wreck_truck_name", "Rustlung", 0 },
+    { "wreck_truck_desc", "Dug out of the sand that buried her, six wheels under a dead truck's bones. She coughs black smoke and rust, "
+      "but she still breathes.", 0 },
+    { "war_rig_name", "War R.I.P.", 0 },
+    { "war_rig_desc", "Here lies the War Rig. Rest In Guzzoline. Three V8s, a plough for a jaw and blades on all six wheels.", 0 },
 };
 static const int TEXT_COUNT = sizeof(g_texts) / sizeof(g_texts[0]);
 static volatile LONG g_textHits[TEXT_COUNT];
@@ -405,7 +418,21 @@ static volatile LONG g_textHits[TEXT_COUNT];
 typedef const char* (*LocRawFn)(void* locator, uint32_t id);
 static LocRawFn LocRaw_orig = nullptr;
 
+// The collection's hint box shows the text "<trophy id>_hint" of a car not collected yet; Stank Gum's cars have none in the game's
+// texts (an empty box). They get the Scrapulance's, "Find and return this vehicle to a Stronghold...", in the game's language.
+static const char* const HINT_CARS[] = { "gastown_light_hint", "gastown_scutterbug_hint", "gastown_medium_hint", "gastown_killcart_hint",
+                                         "gastown_heavy_hint", "gastown_processor_hint" };
+static const int HINT_COUNT = sizeof(HINT_CARS) / sizeof(HINT_CARS[0]);
+static uint32_t g_hintIds[HINT_COUNT], g_hintLike;
+static volatile LONG g_hintHits[HINT_COUNT];
+
 static const char* LocRaw_hook(void* locator, uint32_t id) {
+    for (int i = 0; i < HINT_COUNT; i++) {
+        if (g_hintIds[i] != id || !g_hintLike) continue;
+        const char* t = LocRaw_orig(locator, g_hintLike);
+        if (InterlockedIncrement(&g_hintHits[i]) == 1) LogLine("text served: %s = \"%s\"", HINT_CARS[i], t ? t : "(null)");
+        return t;
+    }
     for (int i = 0; i < TEXT_COUNT; i++) {
         if (g_texts[i].id == id) {
             if (InterlockedIncrement(&g_textHits[i]) == 1) LogLine("text served: %s", g_texts[i].key);
@@ -823,11 +850,15 @@ static bool RunOrnamentScript(uint8_t* gs, bool activate, int level) {
 
 static void UndoPreviewBuff();
 static void BumpBuff(int group, int delta);
+static void EndStalePreview();
+static void LogBuffs(const char* when);
+static bool g_bonusCounted = false;     // our "+" is in the game's counter now (a save load zeroes the counters)
 
 static void UpdateArchangelBonus() {
     uint8_t* gs = g_garageStateVar ? (uint8_t*)*g_garageStateVar : nullptr;
     void* veh = GetSignatureVehicle ? GetSignatureVehicle() : nullptr;
     if (!gs || !veh) return;
+    EndStalePreview();
     int index = -1, group = GROUP_NONE;
     for (int i = 0; i < BONUS_COUNT; i++)
         if (ArchetypeIsInstalled(gs, &g_bonus[i].hash)) { index = i; group = g_bonus[i].group; break; }
@@ -835,11 +866,16 @@ static void UpdateArchangelBonus() {
         if (g_bonusVehicle && g_bonusGroup != GROUP_NONE) {
             // the old car took its effects with it, but the "+" counters are global
             UndoPreviewBuff();
-            BumpBuff(g_bonusGroup, -1);
+            if (g_bonusCounted) BumpBuff(g_bonusGroup, -1);
             LogLine("bonus: vehicle changed, %s \"+\" cleared", GroupName(g_bonusGroup));
         }
         g_bonusVehicle = veh;
-        g_bonusGroup = GROUP_NONE; g_bonusIndex = -1;
+        g_bonusGroup = GROUP_NONE; g_bonusIndex = -1; g_bonusCounted = false;
+    }
+    if (g_bonusGroup != GROUP_NONE && !g_bonusCounted) {   // counters zeroed by a save load, the effects are still on this car
+        BumpBuff(g_bonusGroup, +1);
+        g_bonusCounted = true;
+        LogBuffs("\"+\" put back after a save load");
     }
     if (group == g_bonusGroup && index == g_bonusIndex) return;
     UndoPreviewBuff();
@@ -847,11 +883,12 @@ static void UpdateArchangelBonus() {
         RunOrnamentScript(gs, false, g_bonusGroup);
         LogLine("bonus: %s removed (%s)", GroupName(g_bonusGroup), g_bonusIndex >= 0 ? g_bonus[g_bonusIndex].id : "?");
     }
-    g_bonusGroup = GROUP_NONE; g_bonusIndex = index;
+    g_bonusGroup = GROUP_NONE; g_bonusIndex = index; g_bonusCounted = false;
     if (group != GROUP_NONE && RunOrnamentScript(gs, true, group)) {
-        g_bonusGroup = group;
+        g_bonusGroup = group; g_bonusCounted = true;
         LogLine("bonus: %s applied for %s", GroupName(group), g_bonus[index].id);
     }
+    LogBuffs("installed Archangel changed");
 }
 
 // The Archangels screen previews each Archangel's stats, but the "+" icons
@@ -859,6 +896,11 @@ static void UpdateArchangelBonus() {
 // an Archangel is previewed (CVehicleUpgradeManager::SetArchAngelPreview) its
 // group's "+" is shown instead of the installed one's -- only the counter
 // moves, not the effects -- and ClearPreviewModel puts it back.
+// The garage GUI ends an Archangel preview only when it goes back from the
+// list to the main page. Closing the whole screen from the list
+// (fe_ingame_hide_upgrades -> exit_to_game) sends nothing for it, so the "+"
+// of the previewed Archangel stayed: Weapons most of the time, the list opens
+// on Jack. EndStalePreview ends it once CGuiGarage says the screen has closed.
 typedef void (*SetArchAngelPreviewFn)(void* mgr, const uint32_t* id);
 typedef void (*ClearPreviewModelFn)(void* mgr);
 typedef void (*ChangeStatBuffValueFn)(void* mgr, const uint32_t* stat, int delta);
@@ -866,6 +908,10 @@ static SetArchAngelPreviewFn SetArchAngelPreview_orig = nullptr;
 static ClearPreviewModelFn ClearPreviewModel_orig = nullptr;
 static ChangeStatBuffValueFn ChangeStatBuffValue = nullptr;
 static int g_previewAdded = GROUP_NONE, g_previewRemoved = GROUP_NONE;
+typedef void (*ClearBuffStatValuesFn)(void* mgr);
+static ClearBuffStatValuesFn ClearBuffStatValues_orig = nullptr;
+static const uint8_t* g_garageScreenOpen = nullptr;     // CGuiGarage::UpdateRender copies its "open" byte here every frame
+static bool g_previewSawGarage = false;                 // the screen was seen open during this preview
 // stat whose "+" each group raises (lib_hoodornament Activate<Group>Upgrades)
 static uint32_t GroupStat(int g) {
     switch (g) { case GROUP_ENGINE: return 0x555B281B; case GROUP_TRACTION: return 0x29169278; case GROUP_RAMMING: return 0x0BBCBB37;
@@ -880,14 +926,43 @@ static void UndoPreviewBuff() {
     if (g_previewRemoved) BumpBuff(g_previewRemoved, +1);
     g_previewAdded = g_previewRemoved = GROUP_NONE;
 }
+// CVehicleUpgradeManager::m_AggregateStats, 10 x 0x10 { stat hash, u8 "+" count }: read from ChangeStatBuffValue's lea.
+static void LogBuffs(const char* when) {
+    if (!ChangeStatBuffValue) return;
+    const uint8_t* f = (const uint8_t*)ChangeStatBuffValue;
+    const uint8_t* table = f + 10 + *(const int32_t*)(f + 6);
+    int n[6] = {};
+    for (int g = GROUP_ENGINE; g <= GROUP_ARMOR; g++)
+        for (int i = 0; i < 10; i++) if (*(const uint32_t*)(table + i * 0x10) == GroupStat(g)) n[g] = table[i * 0x10 + 4];
+    LogLine("bonus: %s; \"+\" now: Engine %d, Ramming %d, Weapons %d, Traction %d, Armor %d", when, n[1], n[2], n[3], n[4], n[5]);
+}
+static void EndStalePreview() {
+    if (!g_previewAdded || !g_garageScreenOpen) return;
+    if (*g_garageScreenOpen) { g_previewSawGarage = true; return; }
+    if (!g_previewSawGarage) return;                    // flag not used by this screen: leave the preview to the GUI
+    int left = g_previewAdded;
+    UndoPreviewBuff();
+    char when[96]; sprintf_s(when, "garage closed while previewing, %s \"+\" taken back", GroupName(left));
+    LogBuffs(when);
+}
+// CGarageState::Load (every save load) zeroes all counters: nothing of ours is in them any more.
+static void ClearBuffStatValues_hook(void* mgr) {
+    ClearBuffStatValues_orig(mgr);
+    g_previewAdded = g_previewRemoved = GROUP_NONE;
+    g_bonusCounted = false;
+    LogLine("bonus: save load zeroed the \"+\" counters");
+}
 static void SetArchAngelPreview_hook(void* mgr, const uint32_t* id) {
     SetArchAngelPreview_orig(mgr, id);
     UndoPreviewBuff();
     int group = GROUP_NONE;
     for (int i = 0; id && i < BONUS_COUNT; i++) if (g_bonus[i].hash == *id) { group = g_bonus[i].group; break; }
     if (group == GROUP_NONE || group == g_bonusGroup) return;
-    if (g_bonusGroup != GROUP_NONE) { BumpBuff(g_bonusGroup, -1); g_previewRemoved = g_bonusGroup; }
+    if (g_bonusGroup != GROUP_NONE && g_bonusCounted) { BumpBuff(g_bonusGroup, -1); g_previewRemoved = g_bonusGroup; }
     BumpBuff(group, +1); g_previewAdded = group;
+    g_previewSawGarage = g_garageScreenOpen && *g_garageScreenOpen;
+    static bool logged = false;
+    if (!logged) { logged = true; LogLine("bonus preview: first one, %s, garage screen flag %d", GroupName(group), g_previewSawGarage ? 1 : 0); }
 }
 static void ClearPreviewModel_hook(void* mgr) {
     UndoPreviewBuff();
@@ -917,6 +992,7 @@ static uintptr_t PickSignatureVehicleGetter(const char* pattern) {
 }
 
 static void InstallArchangelBonus() {
+    uintptr_t garageRender = 0;
     // the Steam forms (second pattern; nullptr = the GOG form matches there as it is), checked on the 2026-11-26 Steam dump
     struct { const char* name; const char* pat; void** out; bool required; const char* steam; } s[] = {
         { "UpgradeManager::UpdatePostSim", "48 83 EC 28 F3 0F 10 81 0C 01 00 00 0F 57 C9 0F 2F C1 76 ?? 80 B9 0A 01 00 00 00 75 ?? F3 0F 5C 02 0F 2F C1 F3 0F 11 81 0C 01 00 00 73 ?? 66 C7 81 08 01 00 00 00 00 E8 ?? ?? ?? ?? 48 83 C4 28 C3 CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC 4C 8B 81 F0 00 00 00", nullptr, true, nullptr },
@@ -930,6 +1006,8 @@ static void InstallArchangelBonus() {
         { "UpgradeManager::ChangeStatBuffValue", "45 33 C9 48 8D 0D ?? ?? ?? ?? 66 0F 1F 44 00 00 8B 02 39 01 75 ?? 0F B6 41 04", (void**)&ChangeStatBuffValue, false, "45 31 C9 48 8D 0D ?? ?? ?? ?? 8B 02 39 01 75 ?? 0F B6 41 04 44 01 C0 78" },
         { "UpgradeManager::SetArchAngelPreview", "40 53 55 48 81 EC 88 00 00 00 48 83 3D ?? ?? ?? ?? 00 48 8B DA 48 8B E9", (void**)&SetArchAngelPreview_orig, false, "53 55 48 81 EC 88 00 00 00 48 83 3D ?? ?? ?? ?? 00 48 89 D3 48 89 CD" },
         { "UpgradeManager::ClearPreviewModel", "48 89 74 24 10 57 48 83 EC 40 83 B9 E0 00 00 00 00 48 8B F9 0F 84 ?? ?? ?? ??", (void**)&ClearPreviewModel_orig, false, "48 89 74 24 10 57 48 83 EC 40 83 B9 E0 00 00 00 00 48 89 CF 0F 84 ?? ?? ?? ??" },
+        { "UpgradeManager::ClearBuffStatValues", "C6 05 ?? ?? ?? ?? 00 C6 05 ?? ?? ?? ?? 00 C6 05 ?? ?? ?? ?? 00 C6 05 ?? ?? ?? ?? 00 C6 05 ?? ?? ?? ?? 00 C6 05 ?? ?? ?? ?? 00 C6 05 ?? ?? ?? ?? 00 C6 05 ?? ?? ?? ?? 00 C6 05 ?? ?? ?? ?? 00 C6 05 ?? ?? ?? ?? 00 C3", (void**)&ClearBuffStatValues_orig, false, nullptr },
+        { "GuiGarage open flag (in UpdateRender)", "0F B6 81 A1 00 00 00 88 05 ?? ?? ?? ?? 84 C0 0F 84 ?? ?? ?? ?? 80 B9 A0 00 00 00 00", (void**)&garageRender, false, nullptr },
     };
     uintptr_t updatePostSim = 0; bool ok = true;
     for (auto& e : s) {
@@ -957,6 +1035,13 @@ static void InstallArchangelBonus() {
         MH_STATUS b = MH_CreateHook(cp, (LPVOID)ClearPreviewModel_hook, (LPVOID*)&ClearPreviewModel_orig);
         if (b == MH_OK) b = MH_EnableHook(cp);
         LogLine("bonus preview: SetArchAngelPreview %s, ClearPreviewModel %s", MH_StatusToString(a), MH_StatusToString(b));
+        if (garageRender) g_garageScreenOpen = (const uint8_t*)(garageRender + 13 + *(int32_t*)(garageRender + 9));   // mov [rip+x],al
+        MH_STATUS d = MH_ERROR_NOT_INITIALIZED;
+        if (void* cb = (void*)ClearBuffStatValues_orig) {
+            d = MH_CreateHook(cb, (LPVOID)ClearBuffStatValues_hook, (LPVOID*)&ClearBuffStatValues_orig);
+            if (d == MH_OK) d = MH_EnableHook(cb);
+        }
+        LogLine("bonus preview: garage screen flag %p, ClearBuffStatValues %s", (void*)g_garageScreenOpen, MH_StatusToString(d));
     }
 }
 
@@ -1346,6 +1431,10 @@ static OwnCar g_cars[] = {
     { "Big Chief Chariot", "a00_vehicle_empty_scrotus_fueler.ee", "big_chief_chariot" },
     // a container under a name no archive lists (landmover1 / newname1, 2026-12-16: it loads as well, given this hook)
     { "Land Mover", "a00_vehicle_empty_landmover.ee", "land_mover" },
+    // the truck wreck (backlog 38) on the garage's Dune Vessel Carrier with a third axle
+    { "Rustlung", "a00_vehicle_empty_wrecktruck.ee", "wreck_truck" },
+    // the wreck of mission sm4010's tunnel on the same six-wheel chassis
+    { "War Rig", "a00_vehicle_empty_warrig.ee", "war_rig" },
 };
 typedef bool (*UpdateCachedFn)(void* loader, unsigned revision, unsigned ext, const char* name, const unsigned char* data, unsigned size);
 static UpdateCachedFn UpdateCached_orig = nullptr;
@@ -1889,6 +1978,692 @@ static void InstallSteamDiag() {
     }
 }
 #endif
+// ---------------------------------------------------------------- more than four wheels --
+// The physics chassis of every vehicle is built with SetNbWheels(4) / SetNbAxles(2) (CPhysicsVehicleChassis constructor) and nothing
+// resizes it, but the vehicle's wheel parts are data (part properties D0F0B6E1 "is a wheel", 44DA2BAB "wheel index"; CVehicle +0x670
+// grows to the highest index) and each wheel part writes its chassis wheel (CVehiclePart::SetPfxInstanceWheel) with no bound check;
+// CVehicle::SetPropertiesPhysicsResources applies the physics file's axles only when their count equals the chassis'.
+// CVehicle::SetPropertiesParts builds the chassis (inside CPfxVehicle's constructor) and then the parts, so: on its entry the
+// entity's runtime container is searched for wheel parts (node = u32 name hash, u32 data offset, u16 property count, u16 child
+// count; data = properties of 9 bytes (u32 hash, u32 value, u8 type, 1 = int), then the child nodes, 4-aligned); when there are more
+// than four, the chassis built during the call is grown right after its constructor: wheels (0x1C0 each at +1000, count +0x481),
+// then axles (0x2D0 each at +0x3F0, count +0x482; axle i takes wheels 2i, 2i+1). Game cars (four wheels) are left alone.
+typedef void (*SetPartsFn)(void* vehicle, void* container);
+typedef void* (*ChassisCtorFn)(void* chassis, void* pfx, void* body);
+typedef void (*SetNbFn)(void* chassis, unsigned char n);
+static SetPartsFn SetParts_orig;
+static ChassisCtorFn ChassisCtor_orig;
+static SetNbFn SetNbWheels, SetNbAxles;
+static volatile LONG g_chassisGrown;
+static __declspec(thread) int t_wantWheels = 0;
+
+static void ScanWheelParts(const uint8_t* base, const uint8_t* node, int depth, int* maxIndex) {
+    if (depth > 32) return;
+    uint32_t off = *(const uint32_t*)(node + 4);
+    uint16_t nprops = *(const uint16_t*)(node + 8), nkids = *(const uint16_t*)(node + 10);
+    const uint8_t* props = base + off;
+    bool wheel = false; int index = -1;
+    for (int i = 0; i < nprops; i++) {
+        const uint8_t* q = props + i * 9;
+        uint32_t h = *(const uint32_t*)q, v = *(const uint32_t*)(q + 4);
+        if (q[8] != 1) continue;
+        if (h == 0xD0F0B6E1u) wheel = v != 0;
+        else if (h == 0x44DA2BABu) index = (int)v;
+    }
+    if (wheel && index > *maxIndex) *maxIndex = index;
+    const uint8_t* kids = (const uint8_t*)(((uintptr_t)(props + nprops * 9) + 3) & ~(uintptr_t)3);
+    for (int k = 0; k < nkids; k++) ScanWheelParts(base, kids + k * 12, depth + 1, maxIndex);
+}
+
+static void SetParts_hook(void* vehicle, void* container) {
+    int want = 0;
+    __try {
+        const uint8_t* base = *(const uint8_t* const*)container;
+        const uint8_t* root = *(const uint8_t* const*)((const uint8_t*)container + 8);
+        int maxIndex = -1;
+        if (base && root) ScanWheelParts(base, root, 0, &maxIndex);
+        if (maxIndex >= 4 && maxIndex < 16) want = maxIndex + 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { want = 0; }
+    int saved = t_wantWheels;
+    t_wantWheels = want;
+    SetParts_orig(vehicle, container);
+    t_wantWheels = saved;
+}
+
+// ---- tire states of wheels 4+ (see tools/carbodies/patch_ea_sixwheel4.py for the analysis; GOG addresses, bytes checked) ----
+struct WheelExt { void* chassis; float work[12][7]; float sum[12][7]; ULONGLONG nextLog; };
+static volatile LONG g_wheelLogLines;
+static WheelExt* volatile g_wheelExt[64];
+typedef void (*ChassisVoidFn)(void* chassis);
+typedef void (*ApplyActionFn)(void* chassis, float dt);
+typedef void (*StoreTiresFn)(void* chassis, uint8_t* state, float scale);
+static ChassisVoidFn ChassisReset_orig, ChassisDtor_orig;
+static ApplyActionFn ApplyAction_orig;
+static StoreTiresFn StoreTires_orig;
+static bool g_tireExtReady = false;
+static const uintptr_t A_ApplyAction = 0x140862B20, A_ApplyActionCopied = 0x140862D2D, A_StoreTires = 0x14083C2E0,
+                       A_ChassisReset = 0x140842700, A_ChassisDtor = 0x1408510A0;
+
+static WheelExt* FindWheelExt(const void* chassis) {
+    for (WheelExt* e : g_wheelExt) if (e && e->chassis == chassis) return e;
+    return nullptr;
+}
+static void PointExtraTires(uint8_t* c, WheelExt* e, bool work) {
+    uint8_t* wheels = *(uint8_t**)(c + 1000);
+    int n = c[0x481];
+    for (int i = 4; i < n && i - 4 < 12; i++) *(float**)(wheels + i * 0x1C0 + 0x140) = work ? e->work[i - 4] : e->sum[i - 4];
+}
+// right after applyAction copied the four-tire block to the stack and pointed the wheels at the copies (detour, rcx = chassis)
+static void TiresCopied(uint8_t* c) {
+    WheelExt* e = FindWheelExt(c);
+    if (!e) return;
+    memcpy(e->work, e->sum, sizeof(e->work));
+    memset(e->sum, 0, sizeof(e->sum));
+    PointExtraTires(c, e, true);
+}
+static void StoreTires_hook(void* chassis, uint8_t* state, float scale) {
+    uint8_t* c = (uint8_t*)chassis;
+    WheelExt* e = FindWheelExt(c);
+    if (!e || state != c + 0x258) { StoreTires_orig(chassis, state, scale); return; }
+    uint8_t* wheels = *(uint8_t**)(c + 1000);
+    int n = c[0x481];
+    for (int i = 0; i < n && i < 16; i++) {
+        const float* src = *(const float**)(wheels + i * 0x1C0 + 0x140);
+        float* dst = i < 4 ? (float*)(state + i * 0x1C) : e->sum[i - 4];
+        if (!src) continue;
+        for (int j = 0; j < 7; j++) dst[j] += scale * src[j];
+    }
+}
+static void ChassisReset_hook(void* chassis) {
+    ChassisReset_orig(chassis);
+    if (WheelExt* e = FindWheelExt(chassis)) {
+        memset(e->work, 0, sizeof(e->work));
+        memset(e->sum, 0, sizeof(e->sum));
+        PointExtraTires((uint8_t*)chassis, e, false);
+    }
+}
+// sixwheel7 (Pablo: the third axle's wheels look smaller; they spun faster than the others): their radius (+0x150) stayed at the
+// constructor's 0.5 (the others 0.6), so the wheel sat 10 cm low in the ground. A wheel 4+ still at that default takes the radius
+// and +0x154 of the wheel two places before it (the same side, one axle forward).
+static void MatchExtraWheelRadius(uint8_t* c) {
+    uint8_t* wheels = *(uint8_t**)(c + 1000);
+    int n = c[0x481];
+    for (int i = 4; i < n; i++) {
+        uint8_t* w = wheels + i * 0x1C0, * like = wheels + (i - 2) * 0x1C0;
+        float r = *(float*)(like + 0x150);
+        if (*(float*)(w + 0x150) == 0.5f && r > 0.05f && r != 0.5f) {
+            *(float*)(w + 0x150) = r;
+            *(float*)(w + 0x154) = *(float*)(like + 0x154);
+        }
+    }
+}
+static void ApplyAction_hook(void* chassis, float dt) {
+    if (FindWheelExt(chassis)) MatchExtraWheelRadius((uint8_t*)chassis);
+    ApplyAction_orig(chassis, dt);
+    if (WheelExt* e = FindWheelExt(chassis)) {
+        PointExtraTires((uint8_t*)chassis, e, false);
+        // dev telemetry: every 2 s, each wheel's ground contact (+0x74), load (+0x180), spin speed (+0x168), disabled (+0x19D)
+        ULONGLONG now = GetTickCount64();
+        if (EA_RIGLOG && now >= e->nextLog && g_wheelLogLines < 400) {
+            e->nextLog = now + 2000;
+            uint8_t* c = (uint8_t*)chassis;
+            uint8_t* wheels = *(uint8_t**)(c + 1000);
+            char line[512] = ""; size_t used = 0;
+            for (int i = 0; i < c[0x481] && i < 12; i++) {
+                uint8_t* w = wheels + i * 0x1C0;
+                used += _snprintf_s(line + used, sizeof(line) - used, _TRUNCATE, " w%d:%s hp %.3f,%.3f,%.3f len %.3f r %.3f load %.0f tireFz %.0f spin %.1f%s", i, w[0x74] ? "contact" : "air",
+                                    // sixwheel9: the wheel stands at its local suspension hard point (+0xC0) plus the current suspension
+                                    // length (+0x70) along the suspension direction (CPhysicsVehicleWheel::UpdatePosition)
+                                    *(float*)(w + 0xC0), *(float*)(w + 0xC4), *(float*)(w + 0xC8), *(float*)(w + 0x70),
+                                    *(float*)(w + 0x150), *(float*)(w + 0x180), *(float**)(w + 0x140) ? (*(float**)(w + 0x140))[2] : -1.0f, *(float*)(w + 0x168),
+                                    w[0x19D] ? " DISABLED" : "");
+            }
+            InterlockedIncrement(&g_wheelLogLines);
+            LogLine("WHEELS chassis %p:%s", chassis, line);
+        }
+    }
+}
+static void ChassisDtor_hook(void* chassis) {
+    for (auto& slot : g_wheelExt) {
+        WheelExt* e = slot;
+        if (e && e->chassis == chassis && InterlockedCompareExchangePointer((PVOID volatile*)&slot, nullptr, e) == e) delete e;
+    }
+    ChassisDtor_orig(chassis);
+}
+// sixwheel5 (Pablo driving): the stack cookie broke in CVehicleModule::GetAttrPhysicsChassis (0x140504C90), the vehicle scripts'
+// chassis getter (CVehicle::UpdatePreSim -> NVehicleScript::CallScript): attribute "Wheels" (hash 0x40FB78E7) builds its list in
+// a stack array of four (and "Axles" too: three fit). For a grown chassis the original is given a copy of the chassis that says
+// four wheels: the scripts get the first four wheel objects (the real ones); wheels 4+ (no drive) stay native only.
+typedef void* (*GetAttrChassisFn)(void* ret, void* state, void* a2, uint8_t* chassis, const char* name, uint32_t hash);
+static GetAttrChassisFn GetAttrChassis_orig;
+static const uintptr_t A_GetAttrChassis = 0x140504C90;
+static void* GetAttrChassis_hook(void* ret, void* state, void* a2, uint8_t* chassis, const char* name, uint32_t hash) {
+    if (hash == 0x40FB78E7u && chassis && chassis[0x481] > 4) {
+        alignas(16) uint8_t fake[0x500];
+        memcpy(fake, chassis, sizeof(fake));
+        fake[0x481] = 4;
+        return GetAttrChassis_orig(ret, state, a2, fake, name, hash);
+    }
+    return GetAttrChassis_orig(ret, state, a2, chassis, name, hash);
+}
+
+static bool AddWheelExt(void* chassis) {
+    WheelExt* e = new WheelExt();
+    memset(e, 0, sizeof(*e));
+    e->chassis = chassis;
+    for (auto& slot : g_wheelExt)
+        if (InterlockedCompareExchangePointer((PVOID volatile*)&slot, e, nullptr) == nullptr) return true;
+    delete e;
+    return false;
+}
+// ---- rigid axles of a six-wheel vehicle ----
+// CVehicle::UpdateAxleJointInfo(vehicle, axle joint, undercarriage joint, wheel a, wheel b) puts an axle joint midway between two wheels
+// and turns its x along them; the game calls it for wheels 0/1 (jnt_vpart_axle_front) and 2/3 (.._rear). After the rear call, a
+// vehicle whose skeleton has the War Rig's joints (tools/carbodies/build_warrig.py RIG_JOINTS) gets the same for wheels 4/5, and
+// its propeller shafts and tandem springs are aimed: their z looks at the next axle, turned the shortest way from the vehicle's z.
+struct RigJoint { float pos[3], quat[4], scale[3]; };       // NAnimationSystem::CJointInfo (quat x y z w)
+typedef void (*AxleJointFn)(uint8_t* vehicle, unsigned axleJoint, unsigned underJoint, unsigned char wheelA, unsigned char wheelB);
+typedef void* (*GetAnimControlFn)(void* animatedModel);
+typedef int (*FindBoneFn)(void* control, const uint32_t* nameHash);
+typedef void (*JointFn)(void* control, int joint, RigJoint* info);
+static AxleJointFn AxleJoint_orig;
+static const uintptr_t A_AxleJoint = 0x140583F70, A_GetAnimControl = 0x14067F2E0, A_FindBone = 0x140608AA0,
+                       A_GetJoint = 0x140608F40, A_SetJoint = 0x140609020;
+static const float RIG_NOSE = 0.20f, RIG_TANDEM = 1.66f;    // build_warrig.py NOSE, and the distance between its rear axles, unscaled
+static uint32_t g_hRigFront, g_hRigAxle, g_hRigProp1, g_hRigProp2, g_hRigLeaf;
+static volatile LONG g_rigLogged;
+
+static void AimJoint(void* ctrl, int joint, const float* at, const float* to) {     // at: null = where it is
+    if (joint <= 0) return;
+    RigJoint j = {};
+    ((JointFn)A_GetJoint)(ctrl, joint, &j);
+    if (at) memcpy(j.pos, at, sizeof(j.pos));
+    float d[3] = { to[0] - j.pos[0], to[1] - j.pos[1], to[2] - j.pos[2] };
+    float n = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (!(n > 0.05f) || d[2] < 0.3f * n) return;            // no pose worth following
+    float q[4] = { -d[1] / n, d[0] / n, 0.0f, 1.0f + d[2] / n };
+    float m = sqrtf(q[0] * q[0] + q[1] * q[1] + q[3] * q[3]);
+    for (int i = 0; i < 4; i++) j.quat[i] = q[i] / m;
+    for (float& k : j.scale) k = 1.0f;
+    ((JointFn)A_SetJoint)(ctrl, joint, &j);
+}
+
+// The War Rig's wheel blades use the game's grinding (the Opus' wheel spikes): a hit car's collision_damage_handler.xvmc takes the other
+// car's grindingDamageScale (set in the container) and its wheel weakspots, but Grinding_CacheWheelWeakspots drops, for any car but
+// the signature one, the wheels that nothing protects (CWeakspotGameObject +0x158 null; armoured enemies have their armour there).
+// The wheel itself is put there: only that script and EnableWeakspot (which returns early on it) read the field, so it is taken
+// back while the weakspot is not active (+0x100).
+typedef uint8_t* (*GetLinkedFn)(void* vehiclePart);
+static const uintptr_t A_GetLinked = 0x14033D8E0, VT_WheelWeakspot = 0x1411F39A8;
+static bool g_bladesOk;
+static void RigBlades(void** wheels) {
+    static volatile LONG logged;
+    int marked = 0;
+    for (int i = 0; i < 4; i++) {
+        uint8_t* w = wheels[i] ? ((GetLinkedFn)A_GetLinked)(wheels[i]) : nullptr;
+        if (!w || *(uintptr_t*)w != VT_WheelWeakspot) continue;
+        void** by = (void**)(w + 0x158);
+        if (w[0x100] && !*by) { *by = w; marked++; }
+        else if (!w[0x100] && *by == w) *by = nullptr;
+    }
+    if (marked && InterlockedIncrement(&logged) <= 20) LogLine("rig blades: %d wheel weakspots marked for grinding", marked);
+}
+
+// dev telemetry. HitByCollision asks this twice: of the other car's wheels, 0 1 2 3 (grinding), and of the hit car's own weakspots to
+// find the one that was struck, 3 2 1 0 on the War Rig (seen landing on bare ground, phototest warrig6). A new point asked first of
+// wheel 0 is therefore a car against the blades.
+typedef bool (*WheelCollidesFn)(uint8_t* weakspot, const float* point);
+static WheelCollidesFn WheelCollides_orig;
+static const uintptr_t A_WheelCollides = 0x140379360;
+static bool WheelCollides_hook(uint8_t* w, const float* point) {
+    bool hit = WheelCollides_orig(w, point);
+    if (*(void**)(w + 0x158) == w) {
+        static thread_local float last[3];
+        static thread_local bool grinding;
+        static volatile LONG asked, hits;
+        static volatile ULONGLONG next;
+        int wheel = *(int*)(w + 0x228);
+        if (memcmp(last, point, sizeof(last)) != 0) { memcpy(last, point, sizeof(last)); grinding = wheel == 0; }
+        if (!grinding) return hit;
+        LONG n = wheel == 0 ? InterlockedIncrement(&asked) : asked;
+        if (hit) {
+            LONG h = InterlockedIncrement(&hits);
+            ULONGLONG now = GetTickCount64();
+            if (h <= 8 || now >= next) {
+                next = now + 1000;
+                LogLine("rig blades: car at %.2f %.2f %.2f in reach of wheel %d (contacts %ld, in reach %ld)", point[0], point[1], point[2], wheel, n, h);
+            }
+        } else if (wheel == 3 && n <= 8) {
+            LogLine("rig blades: car contact at %.2f %.2f %.2f (contacts %ld)", point[0], point[1], point[2], n);
+        }
+    }
+    return hit;
+}
+
+// CVehicleManagerStatEventHandler::SendGrindingEndedEvent: a car that was being ground is free again (its script did damage)
+typedef void (*GrindEndedFn)(void* stats, void* vehicle, float seconds);
+static GrindEndedFn GrindEnded_orig;
+static const uintptr_t A_GrindEnded = 0x14059BD80;
+static void GrindEnded_hook(void* stats, void* vehicle, float seconds) {
+    static volatile LONG n;
+    if (InterlockedIncrement(&n) <= 200) LogLine("rig blades: vehicle %p was ground, %.2f s", vehicle, seconds);
+    GrindEnded_orig(stats, vehicle, seconds);
+}
+
+// dev telemetry: the call of a car's HitByCollision script function { CVehicle*, SHitByCollisionData*, index, dt }; offsets from
+// CPhysicsModule::GetAttrCollisionHit (data 0xC0 bytes each: other object +0x88, self / other approach speed +0x98 / +0x9C, contact in
+// the self / other frame +0x30 / +0x40)
+typedef void (*HitCallFn)(void** call);
+static HitCallFn HitCall_orig;
+static const uintptr_t A_HitCall = 0x1405A8B10;
+static uint8_t* volatile g_rigVehicle;
+static void HitCall_hook(void** call) {
+    const uint8_t* h = (const uint8_t*)call[1] + *(int*)(call + 2) * 0xC0;
+    uint8_t* self = (uint8_t*)call[0]; uint8_t* other = *(uint8_t**)(h + 0x88); uint8_t* rig = g_rigVehicle;
+    if (rig && other && (self == rig || other == rig)) {
+        static volatile LONG n[2];
+        static volatile ULONGLONG next[2];
+        int k = other == rig;
+        LONG c = InterlockedIncrement(&n[k]);
+        ULONGLONG now = GetTickCount64();
+        if (c <= 5 || now >= next[k]) {
+            next[k] = now + 500;
+            const float* p = (const float*)(h + (k ? 0x40 : 0x30));
+            LogLine("rig blades: %s, at %.2f %.2f %.2f of the rig, approach %.2f %.2f, other %p (%ld)", k ? "a car is hit by the rig" : "the rig is hit",
+                    p[0], p[1], p[2], *(const float*)(h + 0x98), *(const float*)(h + 0x9C), k ? self : other, c);
+        }
+    }
+    HitCall_orig(call);
+}
+
+// The Rustlung's crane hook (tools/carbodies/build_wrecktruck.py HOOK_JOINT, at the boom's ring): a damped pendulum in the frame of its
+// pivot, driven by the vehicle's velocity (CLandVehicle::GetVelocity; differences of the position would shake with the frame time) and
+// turning. The world matrix (CVehicle::GetTransform: +0x208) has the axes in rows. One slot per truck.
+// A locked part reads its joint only when it is made: CVehiclePart::UpdatePostSim (GetLockedTransform 0x1405E02A0) then places it by its
+// own local matrix (+0xA8, rows, over the parent part's +0x68). So the part is turned, not the joint (hook1 turned the joint: nothing moved).
+// CVehiclePart (0x250 bytes): children +0x1B0 (count +0x22C), bone +0x228, state +0x231 (0 locked); the vehicle's parts +0x640 (count +0x648).
+static uint8_t* PartOnBone(uint8_t* parts, int count, int bone, int depth) {
+    for (int i = 0; parts && i < count; i++) {
+        uint8_t* p = parts + i * 0x250;
+        if (*(uint16_t*)(p + 0x228) == bone && *(void**)(p + 0x1B8)) return p;      // with a model
+        if (depth < 4)
+            if (uint8_t* c = PartOnBone(*(uint8_t**)(p + 0x1B0), p[0x22C], bone, depth + 1)) return c;
+    }
+    return nullptr;
+}
+struct HookState { uint8_t* volatile v; double last; float x[3], u[3], vp[3], acc[3], arm[3]; float peak; double nextLog; int warm; };
+static HookState g_hooks[4];
+static uint32_t g_hHook;
+static bool g_hookOk;
+static const uintptr_t A_LandGetVelocity = 0x140580830, A_VehGetTransform = 0x1405752D0;
+static const float HOOK_LEN = 0.50f, HOOK_CONE = 0.60f;     // pivot to the block's middle, m; cosine of the widest swing (the boom is 63 degrees off plumb)
+static double Now() {
+    LARGE_INTEGER f, c; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&c);
+    return (double)c.QuadPart / (double)f.QuadPart;
+}
+static void HookSwing(uint8_t* v, void* ctrl, int joint) {
+    double now = Now();
+    HookState* s = nullptr;
+    for (auto& h : g_hooks) if (h.v == v) { s = &h; break; }
+    for (int i = 0; !s && i < 4; i++) {
+        uint8_t* old = g_hooks[i].v;
+        if ((!old || now - g_hooks[i].last > 2.0) && InterlockedCompareExchangePointer((PVOID volatile*)&g_hooks[i].v, v, old) == old) {
+            s = &g_hooks[i]; s->last = 0; s->nextLog = 0; s->peak = 0;
+        }
+    }
+    if (!s) return;
+    RigJoint j = {};
+    ((JointFn)A_GetJoint)(ctrl, joint, &j);
+    uint8_t* part = PartOnBone(*(uint8_t**)(v + 0x640), v[0x648], joint, 0);
+    if (!part || part[0x231] != 0) return;                  // none, or torn off: the physics has it
+    const float* m = (const float*)(v + 0x208);
+    float vel[4] = {}, arm[3];
+    ((void (*)(void*, float*))A_LandGetVelocity)(v, vel);
+    for (int k = 0; k < 3; k++) arm[k] = j.pos[0] * m[k] + j.pos[1] * m[4 + k] + j.pos[2] * m[8 + k];
+    float dt = (float)(now - s->last);
+    s->last = now;
+    if (!(dt < 0.25f)) {                                    // new, or not updated for a while: hang plumb
+        for (int k = 0; k < 3; k++) { s->x[k] = k == 1 ? -HOOK_LEN : 0.f; s->u[k] = s->acc[k] = 0.f; s->arm[k] = arm[k]; }
+        s->warm = 0;
+        dt = 0.f;
+    }
+    if (dt > 0.05f) dt = 0.05f;
+    if (dt > 1e-4f) {
+        float f = dt / (0.08f + dt);
+        for (int k = 0; k < 3; k++) {
+            float vp = vel[k] + (arm[k] - s->arm[k]) / dt, a = s->warm ? (vp - s->vp[k]) / dt : 0.f;
+            a = a > 25.f ? 25.f : a < -25.f ? -25.f : a;
+            s->acc[k] += (a - s->acc[k]) * f;
+            s->vp[k] = vp; s->arm[k] = arm[k];
+        }
+        s->warm = 1;
+        int n = (int)(dt * 240.f) + 1;
+        float h = dt / n;
+        for (int i = 0; i < n; i++) {
+            float p[3], len = 0;
+            for (int k = 0; k < 3; k++) {                   // gravity, the pivot's acceleration, friction, the air
+                s->u[k] += ((k == 1 ? -9.81f : 0.f) - s->acc[k] - 1.4f * s->u[k] - 0.05f * (s->vp[k] + s->u[k])) * h;
+                p[k] = s->x[k] + s->u[k] * h;
+                len += p[k] * p[k];
+            }
+            len = sqrtf(len);
+            if (!(len > 0.01f)) { p[0] = p[2] = 0; p[1] = -1; len = 1; }
+            for (int k = 0; k < 3; k++) { p[k] *= HOOK_LEN / len; s->u[k] = (p[k] - s->x[k]) / h; s->x[k] = p[k]; }
+        }
+    }
+    float d[3], down;
+    for (int r = 0; r < 3; r++) d[r] = (s->x[0] * m[4 * r] + s->x[1] * m[4 * r + 1] + s->x[2] * m[4 * r + 2]) / HOOK_LEN;
+    down = -d[1];
+    if (!(down > -2.f && down < 2.f)) { s->last = 0; return; }                         // not a number: start again
+    if (down < HOOK_CONE) {                                 // against the boom's end: stop at the cone
+        float side = sqrtf(d[0] * d[0] + d[2] * d[2]), want = sqrtf(1 - HOOK_CONE * HOOK_CONE);
+        if (side > 1e-3f) { d[0] *= want / side; d[2] *= want / side; } else { d[0] = 0; d[2] = want; }
+        d[1] = -HOOK_CONE;
+        for (int k = 0; k < 3; k++) {
+            s->x[k] = HOOK_LEN * (d[0] * m[k] + d[1] * m[4 + k] + d[2] * m[8 + k]);
+            s->u[k] *= -0.2f;
+        }
+        down = HOOK_CONE;
+    }
+    // the part's axes at rest (the prop's x backwards, z to the left) turned as straight down turns to d
+    float q[4] = { -d[2], 0.f, d[0], 1.f + down }, n = sqrtf(q[0] * q[0] + q[2] * q[2] + q[3] * q[3]);
+    for (float& c : q) c /= n;
+    static const float rest[3][3] = { { 0, 0, 1 }, { 0, 1, 0 }, { -1, 0, 0 } };
+    float* local = (float*)(part + 0xA8);
+    float first[4] = { local[0], local[2], local[5], local[8] };
+    const float* world = (const float*)(part + 0x68);       // as the game placed it last: what is on the screen
+    float shown = acosf(fmaxf(-1.f, fminf(1.f, world[4] * m[4] + world[5] * m[5] + world[6] * m[6]))) * 57.29578f;
+    for (int r = 0; r < 3; r++) {
+        const float* a = rest[r];                           // a + 2w (q x a) + 2 q x (q x a)
+        float t[3] = { 2 * (q[1] * a[2] - q[2] * a[1]), 2 * (q[2] * a[0] - q[0] * a[2]), 2 * (q[0] * a[1] - q[1] * a[0]) };
+        local[4 * r] = a[0] + q[3] * t[0] + q[1] * t[2] - q[2] * t[1];
+        local[4 * r + 1] = a[1] + q[3] * t[1] + q[2] * t[0] - q[0] * t[2];
+        local[4 * r + 2] = a[2] + q[3] * t[2] + q[0] * t[1] - q[1] * t[0];
+    }
+    float deg = acosf(down > 1.f ? 1.f : down) * 57.29578f;
+    if (deg > s->peak) s->peak = deg;
+    if (EA_RIGLOG && now >= s->nextLog) {                   // dev telemetry
+        LogLine("hook %p: joint %d at %.2f %.2f %.2f (part axes %.2f %.2f %.2f %.2f), on screen %.1f deg, swing %.1f deg (x %.2f z %.2f), widest %.1f, speed %.1f m/s, dt %.4f", v, joint,
+                j.pos[0], j.pos[1], j.pos[2], first[0], first[1], first[2], first[3], shown, deg, d[0], d[2], s->peak,
+                sqrtf(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]), dt);
+        s->nextLog = now + 1.0; s->peak = 0;
+    }
+}
+
+// A locked part is drawn by its own local matrix (see PartOnBone), not by its joint: put the joint's pose there. Local = the joint in the
+// frame of the part it hangs on; that one's place on the vehicle is its own local matrix (and so on up), so nothing waits for a frame.
+static void PartFollowsJoint(uint8_t* v, void* ctrl, int joint) {
+    if (joint <= 0) return;
+    uint8_t* part = PartOnBone(*(uint8_t**)(v + 0x640), v[0x648], joint, 0);
+    if (!part || part[0x231] != 0 || (part[0x22D] & 0x11)) return;      // none, torn off, or a wheel / steering part
+    RigJoint j = {};
+    ((JointFn)A_GetJoint)(ctrl, joint, &j);
+    float n = j.quat[0] * j.quat[0] + j.quat[1] * j.quat[1] + j.quat[2] * j.quat[2] + j.quat[3] * j.quat[3];
+    if (!(n > 0.9f && n < 1.1f) || !(fabsf(j.pos[0]) < 20 && fabsf(j.pos[1]) < 20 && fabsf(j.pos[2]) < 20)) return;
+    float x = j.quat[0], y = j.quat[1], z = j.quat[2], w = j.quat[3];
+    float m[4][3] = { { 1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w) },     // the axes in rows, then the place
+                      { 2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w) },
+                      { 2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y) }, { j.pos[0], j.pos[1], j.pos[2] } };
+    uint8_t* up[4]; int ups = 0;
+    for (uint8_t* p = *(uint8_t**)(part + 0x1A8); p; p = *(uint8_t**)(p + 0x1A8)) {
+        if (ups == 4 || p[0x231] != 0 || (p[0x22D] & 0x11)) return;     // hangs on something that moves by itself
+        up[ups++] = p;
+    }
+    while (ups--) {                                         // from the vehicle down to the part: times each one's inverse (no scale in them)
+        const float* l = (const float*)(up[ups] + 0xA8);
+        for (int r = 0; r < 4; r++) {
+            float a[3];
+            for (int k = 0; k < 3; k++) a[k] = m[r][k] - (r == 3 ? l[12 + k] : 0.f);
+            for (int c = 0; c < 3; c++) m[r][c] = a[0] * l[4 * c] + a[1] * l[4 * c + 1] + a[2] * l[4 * c + 2];
+        }
+    }
+    float* local = (float*)(part + 0xA8);
+    for (int r = 0; r < 4; r++) for (int c = 0; c < 3; c++) local[4 * r + c] = m[r][c];
+}
+
+// dev telemetry: where the rig's part on a joint is drawn (its world matrix +0x68 in the vehicle's frame) against the joint
+static void LogRigPart(uint8_t* v, void* ctrl, const char* name, int joint) {
+    RigJoint j = {};
+    ((JointFn)A_GetJoint)(ctrl, joint, &j);
+    uint8_t* part = PartOnBone(*(uint8_t**)(v + 0x640), v[0x648], joint, 0);
+    if (!part) { LogLine("rig part %s: none on joint %d", name, joint); return; }
+    const float *m = (const float*)(v + 0x208), *w = (const float*)(part + 0x68);
+    float at[3], x[3], z[3];
+    for (int i = 0; i < 3; i++) {
+        const float* r = m + 4 * i;
+        at[i] = (w[12] - m[12]) * r[0] + (w[13] - m[13]) * r[1] + (w[14] - m[14]) * r[2];
+        x[i] = w[0] * r[0] + w[1] * r[1] + w[2] * r[2];
+        z[i] = w[8] * r[0] + w[9] * r[1] + w[10] * r[2];
+    }
+    LogLine("rig part %s: joint %.3f %.3f %.3f quat %.3f %.3f %.3f, drawn %.3f %.3f %.3f x-tilt %.3f z-tilt %.3f, state %d flags %02X %02X", name,
+            j.pos[0], j.pos[1], j.pos[2], j.quat[0], j.quat[1], j.quat[2], at[0], at[1], at[2], x[1], z[1], part[0x231], part[0x22D], part[0x22F]);
+}
+
+static void AxleJoint_hook(uint8_t* v, unsigned axleJoint, unsigned underJoint, unsigned char a, unsigned char b) {
+    AxleJoint_orig(v, axleJoint, underJoint, a, b);
+    if (a != 2 || b != 3 || !axleJoint) return;
+    void** wheels = *(void***)(v + 0x670);
+    if (!wheels || *(void***)(v + 0x678) - wheels < 6 || !wheels[4] || !wheels[5]) return;
+    void* ctrl = ((GetAnimControlFn)A_GetAnimControl)(v + 0x6B0);
+    if (!ctrl) return;
+    int hook = g_hookOk ? ((FindBoneFn)A_FindBone)(ctrl, &g_hHook) : 0;
+    if (hook > 0) { HookSwing(v, ctrl, hook); return; }
+    int axle = ((FindBoneFn)A_FindBone)(ctrl, &g_hRigAxle);
+    if (axle <= 0) return;                                  // another six-wheel vehicle
+    g_rigVehicle = v;
+    if (g_bladesOk) RigBlades(wheels);
+    AxleJoint_orig(v, (unsigned)axle, 0, 4, 5);
+    RigJoint c1 = {}, c2 = {};
+    ((JointFn)A_GetJoint)(ctrl, (int)axleJoint, &c1);
+    ((JointFn)A_GetJoint)(ctrl, axle, &c2);
+    float nose = RIG_NOSE * (c2.pos[2] - c1.pos[2]) / RIG_TANDEM;
+    if (!(nose > 0.02f && nose < 1.0f)) return;
+    float in1[3] = { c1.pos[0], c1.pos[1], c1.pos[2] - nose }, out1[3] = { c1.pos[0], c1.pos[1], c1.pos[2] + nose },
+          in2[3] = { c2.pos[0], c2.pos[1], c2.pos[2] - nose }, mid[3];
+    for (int i = 0; i < 3; i++) mid[i] = (c1.pos[i] + c2.pos[i]) / 2;
+    int p1 = ((FindBoneFn)A_FindBone)(ctrl, &g_hRigProp1), p2 = ((FindBoneFn)A_FindBone)(ctrl, &g_hRigProp2),
+        leaf = ((FindBoneFn)A_FindBone)(ctrl, &g_hRigLeaf);
+    AimJoint(ctrl, p1, nullptr, in1);
+    AimJoint(ctrl, p2, out1, in2);
+    AimJoint(ctrl, leaf, mid, c2.pos);
+    int front = ((FindBoneFn)A_FindBone)(ctrl, &g_hRigFront);
+    const struct { const char* name; int joint; } moved[] = { { "axle_0", front }, { "axle_1", (int)axleJoint }, { "axle_2", axle },
+                                                              { "prop_1", p1 }, { "prop_2", p2 }, { "tandem", leaf } };
+    static volatile LONG calls;
+    LONG call = InterlockedIncrement(&calls);
+    for (auto& k : moved) {
+        if (EA_RIGLOG && (call % 300 == 0 || (call < 3000 && call % 20 == 0))) LogRigPart(v, ctrl, k.name, k.joint);   // as drawn last, before this frame's
+        PartFollowsJoint(v, ctrl, k.joint);
+    }
+    LONG n = InterlockedIncrement(&g_rigLogged);
+    if (EA_RIGLOG && (n <= 3 || (n < 12000 && n % 30 == 0) || n % 3600 == 0)) {    // dev telemetry: the axles' places against their wheels'
+        const float* w[4];
+        for (int i = 0; i < 4; i++) w[i] = (const float*)((uint8_t*)wheels[i + 2] + 0x160);
+        LogLine("rig axles %p: joints %u/%d/%d/%d/%d, axle 1 y %.3f z %.3f (wheels part y %.3f %.3f), axle 2 y %.3f z %.3f (%.3f %.3f) tilt %.3f", v,
+                axleJoint, axle, p1, p2, leaf, c1.pos[1], c1.pos[2], w[0][1], w[1][1], c2.pos[1], c2.pos[2], w[2][1], w[3][1], c2.quat[2] * 2.0f);
+    }
+}
+
+static void InstallRigAxles() {                             // GOG addresses (the caller checked the build), first bytes checked
+    static const struct { uintptr_t at; uint8_t b[8]; } want[] = {
+        { A_AxleJoint, { 0x85, 0xD2, 0x0F, 0x84, 0xCC, 0x04, 0x00, 0x00 } }, { A_FindBone, { 0x48, 0x89, 0x5C, 0x24, 0x10, 0x57, 0x48, 0x83 } },
+        { A_GetJoint, { 0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x6C } } };
+    for (auto& w : want)
+        if (memcmp((const void*)w.at, w.b, sizeof(w.b)) != 0) { LogLine("rig axles: code differs at %llX, off", (unsigned long long)w.at); return; }
+    static const uint8_t linked[] = { 0x48, 0x89, 0x5C, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x30 };
+    g_bladesOk = memcmp((const void*)A_GetLinked, linked, sizeof(linked)) == 0;
+    static const uint8_t collides[] = { 0x4C, 0x8B, 0xDC, 0x49, 0x89, 0x5B, 0x08, 0x57 };
+    MH_STATUS bc = MH_ERROR_NOT_EXECUTABLE;
+    if (EA_RIGLOG && g_bladesOk && memcmp((const void*)A_WheelCollides, collides, sizeof(collides)) == 0) {
+        bc = MH_CreateHook((LPVOID)A_WheelCollides, (LPVOID)WheelCollides_hook, (LPVOID*)&WheelCollides_orig);
+        if (bc == MH_OK) bc = MH_EnableHook((LPVOID)A_WheelCollides);
+    }
+    static const uint8_t ended[] = { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0xC7 };
+    MH_STATUS ge = MH_ERROR_NOT_EXECUTABLE;
+    if (EA_RIGLOG && memcmp((const void*)A_GrindEnded, ended, sizeof(ended)) == 0) {
+        ge = MH_CreateHook((LPVOID)A_GrindEnded, (LPVOID)GrindEnded_hook, (LPVOID*)&GrindEnded_orig);
+        if (ge == MH_OK) ge = MH_EnableHook((LPVOID)A_GrindEnded);
+    }
+    static const uint8_t hitCall[] = { 0x48, 0x8B, 0xC4, 0x55, 0x48, 0x8D, 0x68, 0xA1, 0x48, 0x81, 0xEC, 0xC0 };
+    MH_STATUS hc = MH_ERROR_NOT_EXECUTABLE;
+    if (EA_RIGLOG && memcmp((const void*)A_HitCall, hitCall, sizeof(hitCall)) == 0) {
+        hc = MH_CreateHook((LPVOID)A_HitCall, (LPVOID)HitCall_hook, (LPVOID*)&HitCall_orig);
+        if (hc == MH_OK) hc = MH_EnableHook((LPVOID)A_HitCall);
+    }
+    if (EA_RIGLOG) LogLine("rig blades: contact telemetry %s, grinding event %s, hits %s", MH_StatusToString(bc), MH_StatusToString(ge), MH_StatusToString(hc));
+    LogLine("rig blades: %s", g_bladesOk ? "on" : "code differs, off");
+    g_hRigFront = Jenkins("jnt_vpart_axle_front"); g_hRigAxle = Jenkins("jnt_rig_axle_2"); g_hRigProp1 = Jenkins("jnt_rig_prop_1");
+    g_hRigProp2 = Jenkins("jnt_rig_prop_2"); g_hRigLeaf = Jenkins("jnt_rig_leaf");
+    g_hHook = Jenkins("jnt_rl_hook");
+    static const uint8_t getVel[] = { 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x89, 0x20, 0x34, 0x00, 0x00, 0x48, 0x85, 0xC9, 0x74, 0x06 };
+    static const uint8_t getMat[] = { 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0xC1, 0x48, 0x8B, 0xCA, 0x41, 0xB8, 0x40, 0x00, 0x00, 0x00, 0x48, 0x8D, 0x90, 0x00, 0x02, 0x00, 0x00 };
+    g_hookOk = memcmp((const void*)A_LandGetVelocity, getVel, sizeof(getVel)) == 0 && memcmp((const void*)A_VehGetTransform, getMat, sizeof(getMat)) == 0;
+    LogLine("crane hook: %s", g_hookOk ? "on" : "code differs, off");
+    MH_STATUS a = MH_CreateHook((LPVOID)A_AxleJoint, (LPVOID)AxleJoint_hook, (LPVOID*)&AxleJoint_orig);
+    if (a == MH_OK) a = MH_EnableHook((LPVOID)A_AxleJoint);
+    LogLine("rig axles: UpdateAxleJointInfo %s", MH_StatusToString(a));
+}
+
+static void InstallTireExt() {
+    auto b = (uintptr_t)GetModuleHandleA(nullptr);
+    if (((const IMAGE_NT_HEADERS*)(b + ((const IMAGE_DOS_HEADER*)b)->e_lfanew))->FileHeader.TimeDateStamp != 0x566520B2) {
+        LogLine("tire states of wheels 4+: not the GOG build, off"); return;
+    }
+    InstallRigAxles();
+    static const uint8_t copied[] = { 0x48, 0x89, 0xB3, 0x58, 0x02, 0x00, 0x00, 0x48, 0x89, 0xB3, 0x60, 0x02, 0x00, 0x00 };
+    if (memcmp((const void*)A_ApplyActionCopied, copied, sizeof(copied)) != 0) { LogLine("tire states of wheels 4+: applyAction differs, off"); return; }
+    // the detour: save the volatile registers, TiresCopied(rbx), restore, the two replaced stores, back
+    uint8_t* cave = (uint8_t*)VirtualAlloc(nullptr, 128, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!cave) return;
+    uint8_t* q = cave;
+    auto emit = [&](std::initializer_list<uint8_t> v) { for (uint8_t x : v) *q++ = x; };
+    auto emit64 = [&](uint64_t v) { memcpy(q, &v, 8); q += 8; };
+    emit({ 0x50, 0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53 });   // push rax rcx rdx r8 r9 r10 r11
+    emit({ 0x48, 0x83, 0xEC, 0x28 });                                             // sub rsp, 28h (16-aligned again)
+    emit({ 0x48, 0x89, 0xD9 });                                                   // mov rcx, rbx (the chassis)
+    emit({ 0x48, 0xB8 }); emit64((uint64_t)&TiresCopied);                        // mov rax, TiresCopied
+    emit({ 0xFF, 0xD0 });                                                         // call rax
+    emit({ 0x48, 0x83, 0xC4, 0x28 });                                             // add rsp, 28h
+    emit({ 0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58, 0x5A, 0x59, 0x58 });   // pop r11 r10 r9 r8 rdx rcx rax
+    for (uint8_t x : copied) *q++ = x;                                            // mov [rbx+258h], rsi ; mov [rbx+260h], rsi
+    emit({ 0xFF, 0x25, 0, 0, 0, 0 }); emit64(A_ApplyActionCopied + sizeof(copied)); // jmp back
+    FlushInstructionCache(GetCurrentProcess(), cave, q - cave);
+    MH_STATUS a = MH_CreateHook((LPVOID)A_ApplyAction, (LPVOID)ApplyAction_hook, (LPVOID*)&ApplyAction_orig);
+    if (a == MH_OK) a = MH_EnableHook((LPVOID)A_ApplyAction);
+    MH_STATUS st = MH_CreateHook((LPVOID)A_StoreTires, (LPVOID)StoreTires_hook, (LPVOID*)&StoreTires_orig);
+    if (st == MH_OK) st = MH_EnableHook((LPVOID)A_StoreTires);
+    MH_STATUS r = MH_CreateHook((LPVOID)A_ChassisReset, (LPVOID)ChassisReset_hook, (LPVOID*)&ChassisReset_orig);
+    if (r == MH_OK) r = MH_EnableHook((LPVOID)A_ChassisReset);
+    MH_STATUS d = MH_CreateHook((LPVOID)A_ChassisDtor, (LPVOID)ChassisDtor_hook, (LPVOID*)&ChassisDtor_orig);
+    if (d == MH_OK) d = MH_EnableHook((LPVOID)A_ChassisDtor);
+    static const uint8_t attrStart[] = { 0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x48, 0x8D, 0xAC, 0x24, 0x20, 0xFF, 0xFF, 0xFF };
+    MH_STATUS ga = MH_ERROR_NOT_EXECUTABLE;
+    if (memcmp((const void*)A_GetAttrChassis, attrStart, sizeof(attrStart)) == 0) {
+        ga = MH_CreateHook((LPVOID)A_GetAttrChassis, (LPVOID)GetAttrChassis_hook, (LPVOID*)&GetAttrChassis_orig);
+        if (ga == MH_OK) ga = MH_EnableHook((LPVOID)A_GetAttrChassis);
+    }
+    LogLine("tire states of wheels 4+: script chassis getter (Wheels list) %s", MH_StatusToString(ga));
+    // sixwheel6 (Pablo): the third axle's wheels carried load but never spun nor left tracks. NVehicleScript::UpdateTireState
+    // (0x1405E4310) gives each tire a nominal load from its axle's index: 0 front share, 1 rear share, anything else 0 -> tire load
+    // (state +8) 0 -> CPhysicsVehicleWheel::UpdateTireForces computes no force at all. The `jne` after `cmp [axle+2C7h], 1`
+    // becomes `jb`: axles 1 and up take the rear share (no game vehicle has an axle 2).
+    static const uint8_t rearShare[] = { 0x80, 0xB9, 0xC7, 0x02, 0x00, 0x00, 0x01, 0x75, 0x15 };
+    const uintptr_t A_RearShare = 0x1405E4501;
+    bool shared = false;
+    if (memcmp((const void*)A_RearShare, rearShare, sizeof(rearShare)) == 0) {
+        DWORD old;
+        if (VirtualProtect((LPVOID)(A_RearShare + 7), 1, PAGE_EXECUTE_READWRITE, &old)) {
+            *(uint8_t*)(A_RearShare + 7) = 0x72;
+            VirtualProtect((LPVOID)(A_RearShare + 7), 1, old, &old);
+            FlushInstructionCache(GetCurrentProcess(), (LPCVOID)(A_RearShare + 7), 1);
+            shared = true;
+        }
+    }
+    LogLine("tire states of wheels 4+: axles 2+ take the rear axle's tire load share: %s", shared ? "patched" : "NOT patched");
+    if (ga != MH_OK) d = ga;
+    bool ok = a == MH_OK && st == MH_OK && r == MH_OK && d == MH_OK;
+    if (ok) {
+        uint8_t jump[14] = { 0xFF, 0x25, 0, 0, 0, 0 };
+        uint64_t to = (uint64_t)cave; memcpy(jump + 6, &to, 8);
+        DWORD old;
+        if (VirtualProtect((LPVOID)A_ApplyActionCopied, sizeof(jump), PAGE_EXECUTE_READWRITE, &old)) {
+            memcpy((void*)A_ApplyActionCopied, jump, sizeof(jump));
+            VirtualProtect((LPVOID)A_ApplyActionCopied, sizeof(jump), old, &old);
+            FlushInstructionCache(GetCurrentProcess(), (LPCVOID)A_ApplyActionCopied, sizeof(jump));
+        } else ok = false;
+    }
+    g_tireExtReady = ok;
+    LogLine("tire states of wheels 4+: applyAction %s, StoreTiresState %s, Reset %s, destructor %s, detour %s", MH_StatusToString(a),
+            MH_StatusToString(st), MH_StatusToString(r), MH_StatusToString(d), ok ? "in place" : "NOT in place (chassis not grown)");
+}
+
+static void* ChassisCtor_hook(void* chassis, void* pfx, void* body) {
+    void* r = ChassisCtor_orig(chassis, pfx, body);
+    int want = t_wantWheels;
+    if (want > 4 && !g_tireExtReady) {
+        t_wantWheels = 0;
+        LogLine("a vehicle with %d wheel parts: chassis NOT grown (tire states of wheels 4+ not ready)", want);
+        want = 0;
+    }
+    if (want > 4) {
+        t_wantWheels = 0;                                  // once per SetPropertiesParts call
+        __try {
+            uint8_t* c = (uint8_t*)chassis;
+            unsigned w0 = c[0x481], a0 = c[0x482];
+            SetNbWheels(chassis, (unsigned char)want);
+            SetNbAxles(chassis, (unsigned char)((want + 1) / 2));
+            bool ext = AddWheelExt(chassis);
+            ((ChassisVoidFn)A_ChassisReset)(chassis);       // through the Reset hook: new wheels initialised, tires 4+ on their buffer
+            if (!ext) LogLine("tire state table full");
+            if (InterlockedIncrement(&g_chassisGrown) <= 20)
+                LogLine("physics chassis %p grown from %u wheels / %u axles to %u / %u (the vehicle has %d wheel parts)", chassis, w0, a0,
+                        c[0x481], c[0x482], want);
+        } __except (EXCEPTION_EXECUTE_HANDLER) { LogLine("exception while growing a physics chassis"); }
+    }
+    return r;
+}
+
+// sixwheel2 (phototest): the six-wheel truck's chassis was grown, then the game ended with 0xC0000409 (a /GS stack cookie failure: some
+// function with a per-wheel array of four on its stack). Diagnostic: __report_gsfailure (GOG 0x140FA1E84) logs the call stack (exe
+// offsets) before the original ends the process; the caller of __security_check_cookie is the function that overflowed.
+typedef void (*GsFailFn)(uintptr_t cookie);
+static GsFailFn GsFail_orig;
+static void GsFail_hook(uintptr_t cookie) {
+    void* frames[16] = { 0 };
+    USHORT n = RtlCaptureStackBackTrace(0, 16, frames, nullptr);
+    char line[600] = "";
+    size_t used = 0;
+    uintptr_t base = (uintptr_t)GetModuleHandleA(nullptr);
+    for (USHORT i = 0; i < n && used < sizeof(line) - 24; i++) {
+        uintptr_t a = (uintptr_t)frames[i];
+        used += _snprintf_s(line + used, sizeof(line) - used, _TRUNCATE, a >= base && a < base + 0x6000000 ? " exe+%llX" : " %llX",
+                            (unsigned long long)(a >= base && a < base + 0x6000000 ? a - base : a));
+    }
+    LogLine("STACK COOKIE FAILURE (stack buffer overrun) - call stack:%s", line);
+    GsFail_orig(cookie);
+}
+
+static void InstallMoreWheels() {
+    {
+        auto b = (uintptr_t)GetModuleHandleA(nullptr);
+        if (((const IMAGE_NT_HEADERS*)(b + ((const IMAGE_DOS_HEADER*)b)->e_lfanew))->FileHeader.TimeDateStamp == 0x566520B2) {
+            MH_STATUS g = MH_CreateHook((LPVOID)0x140FA1E84, (LPVOID)GsFail_hook, (LPVOID*)&GsFail_orig);
+            if (g == MH_OK) g = MH_EnableHook((LPVOID)0x140FA1E84);
+            LogLine("stack cookie failure logger (__report_gsfailure): %s", MH_StatusToString(g));
+        }
+    }
+    uintptr_t parts = g_sigs[SIG_SETPARTS].resolved, ctor = g_sigs[SIG_CHASSISCTOR].resolved;
+    SetNbWheels = (SetNbFn)g_sigs[SIG_SETNBWHEELS].resolved;
+    SetNbAxles = (SetNbFn)g_sigs[SIG_SETNBAXLES].resolved;
+    if (!parts || !ctor || !SetNbWheels || !SetNbAxles) { LogLine("more than four wheels: not installed (functions not found)"); return; }
+    InstallTireExt();
+    MH_STATUS a = MH_CreateHook((LPVOID)parts, (LPVOID)SetParts_hook, (LPVOID*)&SetParts_orig);
+    if (a == MH_OK) a = MH_EnableHook((LPVOID)parts);
+    MH_STATUS b = MH_CreateHook((LPVOID)ctor, (LPVOID)ChassisCtor_hook, (LPVOID*)&ChassisCtor_orig);
+    if (b == MH_OK) b = MH_EnableHook((LPVOID)ctor);
+    LogLine("more than four wheels: SetPropertiesParts %s, chassis constructor %s", MH_StatusToString(a), MH_StatusToString(b));
+}
+
 static void InstallFullEntry() {
     g_hCutEntryModifier = Jenkins("MOD_CUT_ENTRY");
     uintptr_t mod = g_sigs[SIG_RULESETMOD].resolved, trav = g_sigs[SIG_TRAVERSALEVENTS].resolved;
@@ -2190,9 +2965,12 @@ static void InstallMod() {
         return;
     }
     for (int i = 0; i < TEXT_COUNT; i++) g_texts[i].id = Jenkins(g_texts[i].key);
+    for (int i = 0; i < HINT_COUNT; i++) g_hintIds[i] = Jenkins(HINT_CARS[i]);
+    g_hintLike = Jenkins("hauler_hint");
     InstallRaceTrophyHook();
     InstallOwnCarHooks();
     InstallFullEntry();
+    InstallMoreWheels();
 #if EA_STEAMDIAG
     InstallSteamDiag();
 #endif

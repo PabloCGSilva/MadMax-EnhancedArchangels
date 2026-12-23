@@ -1,15 +1,40 @@
-# Mad Max – Enhanced Garage (v0.9.2-beta1)
+# Mad Max – Enhanced Garage (v0.9.3-beta1)
 
 *O Enhanced Garage se chamava Enhanced Archangels até a 0.9.2. Só o nome mudou: os arquivos continuam com o antigo
 (`scripts\EnhancedArchangels.asi`, `EnhancedArchangels.log`), então instalar por cima da versão anterior continua funcionando.*
 
 Quatro Archangels novos, um bônus para cada Archangel, correções nas telas
-que nunca esperaram mais de dezesseis e, agora, mais nove carros para a sua
+que nunca esperaram mais de dezesseis e, agora, mais onze carros para a sua
 coleção de veículos.
 
 **Isto é um beta.** Faça backup dos seus saves antes de testar.
 
-## Novidades da 0.9.2-beta1
+## Novidades da 0.9.3-beta1
+
+**Por enquanto só na GOG.** Os dois caminhões novos são montados com os dados da versão GOG. Na Steam, continue com a
+0.9.2-beta1: o pacote Steam dela continua funcionando.
+
+### Dois caminhões de seis rodas
+
+Os dois já vêm **desbloqueados** na coleção de veículos.
+
+* **Rustlung.** O caminhão morto e meio enterrado na areia, desenterrado e
+  rodando: seis rodas, um V8 saindo do capô e um guindaste de guincho atrás, com
+  um gancho que balança enquanto você dirige.
+* **War R.I.P.** Aqui jaz o War Rig. Rest In Guzzoline. Três V8s, um arado no
+  lugar da boca e lâminas nas seis rodas, que trituram os carros que você
+  acompanha de lado. É o motor mais potente entre os carros do mod.
+
+### Correções
+
+* **Os seis carros do Stank Gum** mostravam uma caixa de dica vazia na coleção
+  de veículos enquanto não eram coletados. Agora ela manda levá-los a uma
+  fortaleza.
+* Imagem nova do Grime Reaper na coleção.
+* Os sinais de **+** voltam a ser contados certo depois de carregar um save no
+  meio da sessão.
+
+## O que era novo na 0.9.2-beta1
 
 **Dois pacotes: GOG e Steam.** Baixe o da sua versão do jogo: os arquivos da
 `dropzone` são montados com os dados de cada versão, e eles não se misturam
@@ -135,12 +160,16 @@ novo mantém as peças.
   e três contêineres de veículo inteiros em `editor/entities/a00/exported/` (o
   Grime Reaper em `a00_vehicle_empty_highvalue_mm3020.ee` e a Chariot em
   `a00_vehicle_empty_scrotus_fueler.ee`, dois contêineres que nenhum arquivo do
-  jogo usa, e o Land Mover num `a00_vehicle_empty_landmover.ee` novo). Outro mod
+  jogo usa, e o Land Mover num `a00_vehicle_empty_landmover.ee` novo). Desde a 0.9.3
+  também dois contêineres novos, `a00_vehicle_empty_wrecktruck.ee` (Rustlung) e
+  `a00_vehicle_empty_warrig.ee` (War R.I.P.). Outro mod
   que mude os mesmos arquivos não funciona junto com este.
 * Funciona junto com Enhanced Convoys e Wasteland Storms.
 
 ## Limitações conhecidas
 
+* Em solavancos fortes, o eixo traseiro do War R.I.P. pode encostar nas
+  longarinas.
 * Na grade da coleção, as imagens dos quatro Archangels novos ficam um pouco
   mais baixas que as outras.
 * A pintura dos carros novos não suja nem amassa.

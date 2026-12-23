@@ -1,15 +1,39 @@
-# Mad Max – Enhanced Garage (v0.9.2-beta1)
+# Mad Max – Enhanced Garage (v0.9.3-beta1)
 
 *Enhanced Garage was called Enhanced Archangels until 0.9.2. Only the name changed: its files keep the old one
 (`scripts\EnhancedArchangels.asi`, `EnhancedArchangels.log`), so installing over the previous version still works.*
 
 Four new Archangels, a bonus for every Archangel, fixes for the screens
-that never expected more than sixteen, and now nine more cars for your
+that never expected more than sixteen, and now eleven more cars for your
 vehicle collection.
 
 **This is a beta.** Back up your saves before trying it.
 
-## What's new in 0.9.2-beta1
+## What's new in 0.9.3-beta1
+
+**GOG only for now.** The two new trucks are built from the GOG version's data. Steam players: stay on 0.9.2-beta1, its
+Steam package still works.
+
+### Two six-wheel trucks
+
+Both come **already unlocked** in the vehicle collection.
+
+* **Rustlung.** The dead truck half buried in the sand, dug out and running: six
+  wheels, a V8 through the hood and a wrecker's crane on the back, with a hook
+  that swings as you drive.
+* **War R.I.P.** Here lies the War Rig. Rest In Guzzoline. Three V8s, a plough
+  for a jaw and blades on all six wheels, which grind the cars you drive
+  alongside. The most powerful engine of the mod's cars.
+
+### Fixes
+
+* **Stank Gum's six cars** showed an empty hint box in the vehicle collection
+  while not collected yet. It now tells you to take them to a stronghold.
+* New collection picture for the Grime Reaper.
+* The **+** marks are counted again correctly after loading a save in the
+  middle of a session.
+
+## What was new in 0.9.2-beta1
 
 **Two packages: GOG and Steam.** Download the one for your version of the
 game: their `dropzone` files are built from each version's own game data, and
@@ -137,12 +161,15 @@ keeps its parts.
   containers under `editor/entities/a00/exported/` (the Grime Reaper in
   `a00_vehicle_empty_highvalue_mm3020.ee` and the Chariot in
   `a00_vehicle_empty_scrotus_fueler.ee`, two containers no game file spawns,
-  and the Land Mover in a new `a00_vehicle_empty_landmover.ee`). Another mod that changes the same
+  and the Land Mover in a new `a00_vehicle_empty_landmover.ee`). Since 0.9.3
+  also two new containers, `a00_vehicle_empty_wrecktruck.ee` (Rustlung) and
+  `a00_vehicle_empty_warrig.ee` (War R.I.P.). Another mod that changes the same
   files won't work together with this one.
 * Works alongside Enhanced Convoys and Wasteland Storms.
 
 ## Known limitations
 
+* On hard bumps the War R.I.P.'s rear axle can touch the frame rails.
 * In the collection grid the pictures of the four new Archangels sit a little
   lower than the others.
 * The new cars' paint does not get dirty or dented.
