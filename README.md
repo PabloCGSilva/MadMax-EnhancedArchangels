@@ -11,19 +11,18 @@ vehicle collection.
 
 ## What's new in 0.9.3-beta1
 
-**GOG only for now.** The two new trucks are built from the GOG version's data. Steam players: stay on 0.9.2-beta1, its
-Steam package still works.
+**Two packages again: GOG and Steam.** Download the one for your version of the game; they don't mix.
 
 ### Two six-wheel trucks
 
 Both come **already unlocked** in the vehicle collection.
 
 * **Rustlung.** The dead truck half buried in the sand, dug out and running: six
-  wheels, a V8 through the hood and a wrecker's crane on the back, with a hook
-  that swings as you drive.
+  wheels and a V8 through the hood.
 * **War R.I.P.** Here lies the War Rig. Rest In Guzzoline. Three V8s, a plough
   for a jaw and blades on all six wheels, which grind the cars you drive
-  alongside. The most powerful engine of the mod's cars.
+  alongside, and a **flamethrower** on each side behind the cab: select it and
+  fire as with the Magnum Opus's side burners. The most powerful engine of the mod's cars.
 
 ### Fixes
 

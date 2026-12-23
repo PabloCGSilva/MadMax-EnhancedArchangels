@@ -182,6 +182,11 @@ static const struct { int sig; const char* pattern; } g_steamForms[] = {
     { SIG_PFXRESOURCE, "55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 30 FF FF FF 48 81 EC D0 01 00 00 48 C7 45 F0 FE FF FF FF" },
     { SIG_MODELRESOURCE, "48 89 5C 24 10 57 48 83 EC 50 31 DB 48 89 CF 48 8B 0D ?? ?? ?? ?? 89 5C 24 30 48 85 C9 0F 84 ?? ?? ?? ?? 8B 84 24 88 00 00 00 49 89 D0" },
     { SIG_RULESETMOD, "53 48 83 EC 20 48 83 C1 10 44 89 C3 E8 ?? ?? ?? ?? 89 D9 ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? D3 E2 09 10 48 83 C4 20 5B C3" },
+    // more than four wheels (2026-12-23)
+    { SIG_SETPARTS, "48 89 E0 55 56 57 41 54 41 55 41 56 41 57 48 81 EC 60 01 00 00 48 C7 44 24 50 FE FF FF FF" },
+    { SIG_CHASSISCTOR, "49 89 E3 57 48 83 EC 70 48 C7 44 24 30 FE FF FF FF 49 89 5B 10 49 89 73 18" },
+    { SIG_SETNBWHEELS, "56 57 41 54 48 83 EC 40 48 C7 44 24 30 FE FF FF FF 48 89 5C 24 68 48 89 6C 24 70 0F B6 F2 48 89 CF 0F B6 81 81 04 00 00" },
+    { SIG_SETNBAXLES, "56 57 41 54 48 83 EC 40 48 C7 44 24 30 FE FF FF FF 48 89 5C 24 68 48 89 6C 24 70 0F B6 F2 48 89 CF 0F B6 81 82 04 00 00" },
 };
 static const unsigned STEAM_EXE_TIMESTAMP = 0x5628A448u;
 static bool g_steamFormsAllowed = false;    // scripts\steam_try.txt (see DllMain)
@@ -2041,7 +2046,8 @@ static ChassisVoidFn ChassisReset_orig, ChassisDtor_orig;
 static ApplyActionFn ApplyAction_orig;
 static StoreTiresFn StoreTires_orig;
 static bool g_tireExtReady = false;
-static const uintptr_t A_ApplyAction = 0x140862B20, A_ApplyActionCopied = 0x140862D2D, A_StoreTires = 0x14083C2E0,
+// GOG addresses; UseSteamTruckAddresses replaces them on the Steam build
+static uintptr_t A_ApplyAction = 0x140862B20, A_ApplyActionCopied = 0x140862D2D, A_StoreTires = 0x14083C2E0,
                        A_ChassisReset = 0x140842700, A_ChassisDtor = 0x1408510A0;
 
 static WheelExt* FindWheelExt(const void* chassis) {
@@ -2136,7 +2142,7 @@ static void ChassisDtor_hook(void* chassis) {
 // four wheels: the scripts get the first four wheel objects (the real ones); wheels 4+ (no drive) stay native only.
 typedef void* (*GetAttrChassisFn)(void* ret, void* state, void* a2, uint8_t* chassis, const char* name, uint32_t hash);
 static GetAttrChassisFn GetAttrChassis_orig;
-static const uintptr_t A_GetAttrChassis = 0x140504C90;
+static uintptr_t A_GetAttrChassis = 0x140504C90, A_RearShare = 0x1405E4501;
 static void* GetAttrChassis_hook(void* ret, void* state, void* a2, uint8_t* chassis, const char* name, uint32_t hash) {
     if (hash == 0x40FB78E7u && chassis && chassis[0x481] > 4) {
         alignas(16) uint8_t fake[0x500];
@@ -2167,7 +2173,7 @@ typedef void* (*GetAnimControlFn)(void* animatedModel);
 typedef int (*FindBoneFn)(void* control, const uint32_t* nameHash);
 typedef void (*JointFn)(void* control, int joint, RigJoint* info);
 static AxleJointFn AxleJoint_orig;
-static const uintptr_t A_AxleJoint = 0x140583F70, A_GetAnimControl = 0x14067F2E0, A_FindBone = 0x140608AA0,
+static uintptr_t A_AxleJoint = 0x140583F70, A_GetAnimControl = 0x14067F2E0, A_FindBone = 0x140608AA0,
                        A_GetJoint = 0x140608F40, A_SetJoint = 0x140609020;
 static const float RIG_NOSE = 0.20f, RIG_TANDEM = 1.66f;    // build_warrig.py NOSE, and the distance between its rear axles, unscaled
 static uint32_t g_hRigFront, g_hRigAxle, g_hRigProp1, g_hRigProp2, g_hRigLeaf;
@@ -2194,7 +2200,7 @@ static void AimJoint(void* ctrl, int joint, const float* at, const float* to) { 
 // The wheel itself is put there: only that script and EnableWeakspot (which returns early on it) read the field, so it is taken
 // back while the weakspot is not active (+0x100).
 typedef uint8_t* (*GetLinkedFn)(void* vehiclePart);
-static const uintptr_t A_GetLinked = 0x14033D8E0, VT_WheelWeakspot = 0x1411F39A8;
+static uintptr_t A_GetLinked = 0x14033D8E0, VT_WheelWeakspot = 0x1411F39A8;
 static bool g_bladesOk;
 static void RigBlades(void** wheels) {
     static volatile LONG logged;
@@ -2295,7 +2301,7 @@ struct HookState { uint8_t* volatile v; double last; float x[3], u[3], vp[3], ac
 static HookState g_hooks[4];
 static uint32_t g_hHook;
 static bool g_hookOk;
-static const uintptr_t A_LandGetVelocity = 0x140580830, A_VehGetTransform = 0x1405752D0;
+static uintptr_t A_LandGetVelocity = 0x140580830, A_VehGetTransform = 0x1405752D0;
 static const float HOOK_LEN = 0.50f, HOOK_CONE = 0.60f;     // pivot to the block's middle, m; cosine of the widest swing (the boom is 63 degrees off plumb)
 static double Now() {
     LARGE_INTEGER f, c; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&c);
@@ -2484,29 +2490,42 @@ static void AxleJoint_hook(uint8_t* v, unsigned axleJoint, unsigned underJoint, 
     }
 }
 
-static void InstallRigAxles() {                             // GOG addresses (the caller checked the build), first bytes checked
-    static const struct { uintptr_t at; uint8_t b[8]; } want[] = {
-        { A_AxleJoint, { 0x85, 0xD2, 0x0F, 0x84, 0xCC, 0x04, 0x00, 0x00 } }, { A_FindBone, { 0x48, 0x89, 0x5C, 0x24, 0x10, 0x57, 0x48, 0x83 } },
-        { A_GetJoint, { 0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x6C } } };
+static bool g_truckSteam;
+// The same functions in the Steam executable (0x5628A448): matched by their instructions against the 2026-11-26 dump, one hit each,
+// and the structure offsets they use compared with the GOG ones (2026-12-23, analysis/steam/truck_functions.py).
+static void UseSteamTruckAddresses() {
+    g_truckSteam = true;
+    A_ApplyAction = 0x14254A220; A_ApplyActionCopied = 0x14254A42D; A_StoreTires = 0x142521020; A_ChassisReset = 0x142527C30;
+    A_ChassisDtor = 0x1425379D0; A_GetAttrChassis = 0x1421263E0; A_RearShare = 0x14221CA42;
+    A_AxleJoint = 0x1421B42A0; A_GetAnimControl = 0x141EEBCE0; A_FindBone = 0x142246AB0; A_GetJoint = 0x142246F90;
+    A_SetJoint = 0x142247070; A_GetLinked = 0x141F1D2E0; VT_WheelWeakspot = 0x141287668; A_LandGetVelocity = 0x1421B0460;
+    A_VehGetTransform = 0x1421A15D0;
+}
+
+static void InstallRigAxles() {                             // fixed addresses (the caller checked the build), first bytes checked
+    const struct { uintptr_t at; uint8_t b[8]; } want[] = {
+        { A_AxleJoint, { 0x85, 0xD2, 0x0F, 0x84, (uint8_t)(g_truckSteam ? 0xCE : 0xCC), 0x04, 0x00, 0x00 } }, { A_FindBone, { 0x48, 0x89, 0x5C, 0x24, 0x10, 0x57, 0x48, 0x83 } },
+        { A_GetJoint, { 0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x6C } }, { A_SetJoint, { 0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x74 } },
+        { A_GetAnimControl, { 0x48, 0x8B, 0x81, 0x10, 0x01, 0x00, 0x00, 0xC3 } } };
     for (auto& w : want)
         if (memcmp((const void*)w.at, w.b, sizeof(w.b)) != 0) { LogLine("rig axles: code differs at %llX, off", (unsigned long long)w.at); return; }
     static const uint8_t linked[] = { 0x48, 0x89, 0x5C, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x30 };
     g_bladesOk = memcmp((const void*)A_GetLinked, linked, sizeof(linked)) == 0;
     static const uint8_t collides[] = { 0x4C, 0x8B, 0xDC, 0x49, 0x89, 0x5B, 0x08, 0x57 };
     MH_STATUS bc = MH_ERROR_NOT_EXECUTABLE;
-    if (EA_RIGLOG && g_bladesOk && memcmp((const void*)A_WheelCollides, collides, sizeof(collides)) == 0) {
+    if (EA_RIGLOG && g_bladesOk && !g_truckSteam && memcmp((const void*)A_WheelCollides, collides, sizeof(collides)) == 0) {
         bc = MH_CreateHook((LPVOID)A_WheelCollides, (LPVOID)WheelCollides_hook, (LPVOID*)&WheelCollides_orig);
         if (bc == MH_OK) bc = MH_EnableHook((LPVOID)A_WheelCollides);
     }
     static const uint8_t ended[] = { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0xC7 };
     MH_STATUS ge = MH_ERROR_NOT_EXECUTABLE;
-    if (EA_RIGLOG && memcmp((const void*)A_GrindEnded, ended, sizeof(ended)) == 0) {
+    if (EA_RIGLOG && !g_truckSteam && memcmp((const void*)A_GrindEnded, ended, sizeof(ended)) == 0) {
         ge = MH_CreateHook((LPVOID)A_GrindEnded, (LPVOID)GrindEnded_hook, (LPVOID*)&GrindEnded_orig);
         if (ge == MH_OK) ge = MH_EnableHook((LPVOID)A_GrindEnded);
     }
     static const uint8_t hitCall[] = { 0x48, 0x8B, 0xC4, 0x55, 0x48, 0x8D, 0x68, 0xA1, 0x48, 0x81, 0xEC, 0xC0 };
     MH_STATUS hc = MH_ERROR_NOT_EXECUTABLE;
-    if (EA_RIGLOG && memcmp((const void*)A_HitCall, hitCall, sizeof(hitCall)) == 0) {
+    if (EA_RIGLOG && !g_truckSteam && memcmp((const void*)A_HitCall, hitCall, sizeof(hitCall)) == 0) {
         hc = MH_CreateHook((LPVOID)A_HitCall, (LPVOID)HitCall_hook, (LPVOID*)&HitCall_orig);
         if (hc == MH_OK) hc = MH_EnableHook((LPVOID)A_HitCall);
     }
@@ -2517,7 +2536,9 @@ static void InstallRigAxles() {                             // GOG addresses (th
     g_hHook = Jenkins("jnt_rl_hook");
     static const uint8_t getVel[] = { 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x89, 0x20, 0x34, 0x00, 0x00, 0x48, 0x85, 0xC9, 0x74, 0x06 };
     static const uint8_t getMat[] = { 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0xC1, 0x48, 0x8B, 0xCA, 0x41, 0xB8, 0x40, 0x00, 0x00, 0x00, 0x48, 0x8D, 0x90, 0x00, 0x02, 0x00, 0x00 };
-    g_hookOk = memcmp((const void*)A_LandGetVelocity, getVel, sizeof(getVel)) == 0 && memcmp((const void*)A_VehGetTransform, getMat, sizeof(getMat)) == 0;
+    static const uint8_t getMatSteam[] = { 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xC8, 0x48, 0x89, 0xD1 };
+    g_hookOk = memcmp((const void*)A_LandGetVelocity, getVel, sizeof(getVel)) == 0 && (g_truckSteam ?
+        memcmp((const void*)A_VehGetTransform, getMatSteam, sizeof(getMatSteam)) : memcmp((const void*)A_VehGetTransform, getMat, sizeof(getMat))) == 0;
     LogLine("crane hook: %s", g_hookOk ? "on" : "code differs, off");
     MH_STATUS a = MH_CreateHook((LPVOID)A_AxleJoint, (LPVOID)AxleJoint_hook, (LPVOID*)&AxleJoint_orig);
     if (a == MH_OK) a = MH_EnableHook((LPVOID)A_AxleJoint);
@@ -2526,9 +2547,9 @@ static void InstallRigAxles() {                             // GOG addresses (th
 
 static void InstallTireExt() {
     auto b = (uintptr_t)GetModuleHandleA(nullptr);
-    if (((const IMAGE_NT_HEADERS*)(b + ((const IMAGE_DOS_HEADER*)b)->e_lfanew))->FileHeader.TimeDateStamp != 0x566520B2) {
-        LogLine("tire states of wheels 4+: not the GOG build, off"); return;
-    }
+    unsigned stamp = ((const IMAGE_NT_HEADERS*)(b + ((const IMAGE_DOS_HEADER*)b)->e_lfanew))->FileHeader.TimeDateStamp;
+    if (stamp == STEAM_EXE_TIMESTAMP && g_steamFormsAllowed) UseSteamTruckAddresses();
+    else if (stamp != 0x566520B2) { LogLine("tire states of wheels 4+: unknown game build, off"); return; }
     InstallRigAxles();
     static const uint8_t copied[] = { 0x48, 0x89, 0xB3, 0x58, 0x02, 0x00, 0x00, 0x48, 0x89, 0xB3, 0x60, 0x02, 0x00, 0x00 };
     if (memcmp((const void*)A_ApplyActionCopied, copied, sizeof(copied)) != 0) { LogLine("tire states of wheels 4+: applyAction differs, off"); return; }
@@ -2558,7 +2579,8 @@ static void InstallTireExt() {
     if (d == MH_OK) d = MH_EnableHook((LPVOID)A_ChassisDtor);
     static const uint8_t attrStart[] = { 0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x48, 0x8D, 0xAC, 0x24, 0x20, 0xFF, 0xFF, 0xFF };
     MH_STATUS ga = MH_ERROR_NOT_EXECUTABLE;
-    if (memcmp((const void*)A_GetAttrChassis, attrStart, sizeof(attrStart)) == 0) {
+    const int skip = g_truckSteam ? 1 : 0;                  // the Steam prologue has no 40 prefix
+    if (memcmp((const void*)A_GetAttrChassis, attrStart + skip, sizeof(attrStart) - skip) == 0) {
         ga = MH_CreateHook((LPVOID)A_GetAttrChassis, (LPVOID)GetAttrChassis_hook, (LPVOID*)&GetAttrChassis_orig);
         if (ga == MH_OK) ga = MH_EnableHook((LPVOID)A_GetAttrChassis);
     }
@@ -2568,7 +2590,6 @@ static void InstallTireExt() {
     // (state +8) 0 -> CPhysicsVehicleWheel::UpdateTireForces computes no force at all. The `jne` after `cmp [axle+2C7h], 1`
     // becomes `jb`: axles 1 and up take the rear share (no game vehicle has an axle 2).
     static const uint8_t rearShare[] = { 0x80, 0xB9, 0xC7, 0x02, 0x00, 0x00, 0x01, 0x75, 0x15 };
-    const uintptr_t A_RearShare = 0x1405E4501;
     bool shared = false;
     if (memcmp((const void*)A_RearShare, rearShare, sizeof(rearShare)) == 0) {
         DWORD old;

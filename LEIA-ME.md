@@ -11,19 +11,18 @@ coleção de veículos.
 
 ## Novidades da 0.9.3-beta1
 
-**Por enquanto só na GOG.** Os dois caminhões novos são montados com os dados da versão GOG. Na Steam, continue com a
-0.9.2-beta1: o pacote Steam dela continua funcionando.
+**De novo dois pacotes: GOG e Steam.** Baixe o da sua versão do jogo; eles não se misturam.
 
 ### Dois caminhões de seis rodas
 
 Os dois já vêm **desbloqueados** na coleção de veículos.
 
 * **Rustlung.** O caminhão morto e meio enterrado na areia, desenterrado e
-  rodando: seis rodas, um V8 saindo do capô e um guindaste de guincho atrás, com
-  um gancho que balança enquanto você dirige.
+  rodando: seis rodas e um V8 saindo do capô.
 * **War R.I.P.** Aqui jaz o War Rig. Rest In Guzzoline. Três V8s, um arado no
   lugar da boca e lâminas nas seis rodas, que trituram os carros que você
-  acompanha de lado. É o motor mais potente entre os carros do mod.
+  acompanha de lado, e um **lança-chamas** de cada lado, atrás da cabine:
+  selecione e atire como nos queimadores laterais do Magnum Opus. É o motor mais potente entre os carros do mod.
 
 ### Correções
 
