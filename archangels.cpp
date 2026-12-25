@@ -63,7 +63,7 @@
 #define EA_STEAMDIAG 0
 // EA_RIGLOG 1: telemetry of the six-wheel trucks (wheels, axles, drawn parts, crane hook, blade contacts); with 0 its hooks stay out.
 #define EA_RIGLOG 0
-#define EA_VERSION "0.9.3-beta1"
+#define EA_VERSION "0.9.4-beta4"
 
 // ---------------------------------------------------------------- logging --
 static char g_logPath[MAX_PATH] = "EnhancedArchangels.log";
@@ -350,6 +350,59 @@ static uint32_t Jenkins(const char* str) {
     return c;
 }
 
+// ------------------------ the motorcycle, the horn, the War Rig's tanker --
+#define EA_PERF 0                                        // (test builds)
+#include "perf.h"
+#include "moto/moto.h"
+#include "horn/horn.h"
+#define TANKER_LOG 0                                     // (test builds)
+#include "hitch/tanker.h"
+#define EA_SOUNDLOG 0
+#define PAINT_LOG 0                                      // (test builds)
+#include "paint/paint.h"
+#include "paint/select.h"
+
+static void GameFolder(char (&path)[MAX_PATH], const char* file) {
+    GetModuleFileNameA(NULL, path, MAX_PATH);
+    if (char* s = strrchr(path, '\\')) s[1] = 0;
+    strcat_s(path, file);
+}
+// scripts\EnhancedArchangels.ini, [section]: Key = one letter or digit, or a virtual key code as 0x..; None or 0 = off (0 here). No file or line = usual
+static int IniKey(const char* section, const char* usual) {
+    char path[MAX_PATH], v[32]; GameFolder(path, "scripts\\EnhancedArchangels.ini");
+    GetPrivateProfileStringA(section, "Key", usual, v, sizeof v, path);
+    if (char* c = strpbrk(v, " \t;")) *c = 0;
+    const int key = !v[1] && isalnum((unsigned char)v[0]) && v[0] != '0' ? toupper((unsigned char)v[0]) : _strnicmp(v, "0x", 2) ? 0 : (int)strtol(v, nullptr, 16);
+    return key <= 0 || key > 0xFE ? 0 : key;
+}
+static void EveryFrame() {
+#if EA_PERF
+    perf::Frame(LogLine);
+#endif
+    { PERF(HORN); horn::Frame(); }
+    { PERF(TANKER); tanker::Frame(); }
+    { PERF(BIKES); moto::Each([](uint8_t* v) { paint::Seen(v); }); }
+    { PERF(PAINT); paint::Frame(); }
+#if PAINT_LOG
+    paint::Map();
+#endif
+}
+static void InstallHorn() {
+    const int key = IniKey("Horn", "H");
+    if (!key || !moto::A) { LogLine("horn: off (%s)", moto::A ? "no key in EnhancedArchangels.ini" : "unknown game version"); return; }
+    horn::g_key = key;
+    horn::Init(LogLine, moto::A->PlayerVehicle);
+}
+static void InstallPaint() {
+    char path[MAX_PATH]; GameFolder(path, "scripts\\EnhancedArchangels.ini");
+    paint::Init(LogLine, Jenkins, moto::A ? moto::A->stamp : 0, IniKey("Paint", "P"), path);
+    paint::Screen(Jenkins);
+}
+static void InstallTanker() {
+    char path[MAX_PATH]; GameFolder(path, "dropzone\\editor\\entities\\a00\\exported\\a00_vehicle_empty_wartanker.ee");
+    tanker::Init(LogLine, Jenkins, IniKey("Tanker", "T"), path);
+}
+
 // ------------------------------------------------------------ text table --
 struct ModText { const char* key; const char* text; uint32_t id; };
 static ModText g_texts[] = {
@@ -415,7 +468,15 @@ static ModText g_texts[] = {
     { "wreck_truck_desc", "Dug out of the sand that buried her, six wheels under a dead truck's bones. She coughs black smoke and rust, "
       "but she still breathes.", 0 },
     { "war_rig_name", "War R.I.P.", 0 },
-    { "war_rig_desc", "Here lies the War Rig. Rest In Guzzoline. Three V8s, a plough for a jaw and blades on all six wheels.", 0 },
+    { "war_rig_desc", "Here lies the War Rig. Rest In Guzzoline. Three V8s, a plough for a jaw, blades on all six wheels and fire from both flanks.", 0 },
+    // the game's unused motorcycle, ridden (moto/moto.h)
+    { "motorcycle_name", "Vicious Cycle", 0 },
+    { "motorcycle_desc", "Two wheels, no doors and nothing to hide behind. She throws you off, you climb back on, she throws you off again. "
+      "Round and round it goes.", 0 },
+    // the cab-over truck (tools/carbodies/build_canal.py)
+    { "canal_truck_name", "Skullbox", 0 },
+    { "canal_truck_desc", "A box of bone and iron on six wheels. Flat face, a V8 forced through her grille and a slot cut in the back of her skull to shoot whoever follows. "
+      "She does not cut the wind, she beats it flat.", 0 },
 };
 static const int TEXT_COUNT = sizeof(g_texts) / sizeof(g_texts[0]);
 static volatile LONG g_textHits[TEXT_COUNT];
@@ -432,6 +493,9 @@ static uint32_t g_hintIds[HINT_COUNT], g_hintLike;
 static volatile LONG g_hintHits[HINT_COUNT];
 
 static const char* LocRaw_hook(void* locator, uint32_t id) {
+    char* room; const char* colour; uint32_t car;
+    { PERF(TEXT); car = paint::NameOf(id, &room, &colour); }
+    if (car) { paint::Join(room, LocRaw_hook(locator, car), colour); return room; }      // the selection screen: name - colour
     for (int i = 0; i < HINT_COUNT; i++) {
         if (g_hintIds[i] != id || !g_hintLike) continue;
         const char* t = LocRaw_orig(locator, g_hintLike);
@@ -1427,7 +1491,7 @@ static void InstallRaceTrophyHook() {
 struct OwnCar {
     const char* name;           // for the log
     const char* container;      // the .ee it takes over
-    const char* trophy;         // its race_trophies.xlsc row
+    const char* trophy;         // its race_trophies.xlsc row; null: not a car of the collection
     uint32_t trophyId;
     volatile LONG loads, kept, unlocks;
 };
@@ -1440,6 +1504,14 @@ static OwnCar g_cars[] = {
     { "Rustlung", "a00_vehicle_empty_wrecktruck.ee", "wreck_truck" },
     // the wreck of mission sm4010's tunnel on the same six-wheel chassis
     { "War Rig", "a00_vehicle_empty_warrig.ee", "war_rig" },
+    // the game's unused debug-spawn motorcycle (moto/moto.h)
+    { "motorcycle", "a00_vehicle_empty_moto.ee", "motorcycle" },
+    // the cab-over truck (tools/carbodies/build_canal.py)
+    { "Skullbox", "a00_vehicle_empty_canaltruck.ee", "canal_truck" },
+    // pulled by the War Rig (hitch/tanker.h)
+    { "tanker", "a00_vehicle_empty_wartanker.ee", nullptr },
+    // an enemy convoy's leader with the War Rig's body (tools/carbodies/build_convoy_leader.py)
+    { "convoy War Rig", "a00_ac_convoy_leader_fueler.ee", nullptr },
 };
 typedef bool (*UpdateCachedFn)(void* loader, unsigned revision, unsigned ext, const char* name, const unsigned char* data, unsigned size);
 static UpdateCachedFn UpdateCached_orig = nullptr;
@@ -1480,6 +1552,7 @@ static TrophiesFn TrophiesLoad_orig = nullptr, TrophiesReset_orig = nullptr;
 static EnableTrophyFn EnableTrophy = nullptr;
 static void UnlockOwnCars(void* trophies, const char* when) {
     for (OwnCar& c : g_cars) {
+        if (!c.trophy) continue;
         __try { EnableTrophy(trophies, &c.trophyId); }
         __except (EXCEPTION_EXECUTE_HANDLER) { LogLine("%s: exception while unlocking it (%s)", c.name, when); continue; }
         if (InterlockedIncrement(&c.unlocks) <= 20) LogLine("%s: unlocked in the vehicle collection (%s)", c.name, when);
@@ -1524,6 +1597,8 @@ static void** PfxResource_hook(void** ret, const void* name, int a, void* data, 
 static void** ModelResource_hook(void** ret, const void* name, int a, void* data, unsigned size, unsigned b) {
     void** r = ModelResource_orig(ret, name, a, data, size, b);
     HoldMineResource(ret, name, &g_mineModelsHeld, "model");
+    paint::Hold(ret, (const uint8_t*)name);                 // the trucks' other colours (paint/paint.h)
+    paint::Keep((const uint8_t*)name, a, data, size, b);    // the enemies' cars: their second paint is made from these
     return r;
 }
 
@@ -1542,6 +1617,7 @@ static void InstallOwnCarHooks() {
     if (uintptr_t mr = g_sigs[SIG_MODELRESOURCE].resolved) {
         MH_STATUS h = MH_CreateHook((LPVOID)mr, (LPVOID)ModelResource_hook, (LPVOID*)&ModelResource_orig);
         if (h == MH_OK) h = MH_EnableHook((LPVOID)mr);
+        paint::Create = (paint::CreateFn)ModelResource_orig;
         LogLine("Big Chief Chariot mine models hook (NModelSystem::CModel::CreateResource at %p): %s", (void*)mr, MH_StatusToString(h));
     } else LogLine("Big Chief Chariot mine models hook: not installed (CModel::CreateResource not found) -- its mines may be invisible");
     LogLine("own cars container hook (UpdateResourceIfCached at %p%s): %s", (void*)f, g_sigs[SIG_UPDATECACHED].resolved ? "" : ", Steam form",
@@ -1549,7 +1625,7 @@ static void InstallOwnCarHooks() {
     uintptr_t load = SigEither(SIG_TROPHYLOAD, SIG_TROPHYLOAD_STEAM), reset = SigEither(SIG_TROPHYRESET, SIG_TROPHYRESET_STEAM);
     EnableTrophy = (EnableTrophyFn)SigEither(SIG_ENABLETROPHY, SIG_ENABLETROPHY_STEAM);
     if (!load || !reset || !EnableTrophy) { LogLine("own cars unlock: not installed (collection functions not found)"); return; }
-    for (OwnCar& c : g_cars) c.trophyId = Jenkins(c.trophy);
+    for (OwnCar& c : g_cars) if (c.trophy) c.trophyId = Jenkins(c.trophy);
     MH_STATUS l = MH_CreateHook((LPVOID)load, (LPVOID)TrophiesLoad_hook, (LPVOID*)&TrophiesLoad_orig);
     if (l == MH_OK) l = MH_EnableHook((LPVOID)load);
     MH_STATUS r = MH_CreateHook((LPVOID)reset, (LPVOID)TrophiesReset_hook, (LPVOID*)&TrophiesReset_orig);
@@ -2001,6 +2077,7 @@ static ChassisCtorFn ChassisCtor_orig;
 static SetNbFn SetNbWheels, SetNbAxles;
 static volatile LONG g_chassisGrown;
 static __declspec(thread) int t_wantWheels = 0;
+static __declspec(thread) void* t_chassisMade = nullptr;    // by the SetPropertiesParts call under way: the motorcycle module looks at every new vehicle
 
 static void ScanWheelParts(const uint8_t* base, const uint8_t* node, int depth, int* maxIndex) {
     if (depth > 32) return;
@@ -2030,9 +2107,11 @@ static void SetParts_hook(void* vehicle, void* container) {
         if (maxIndex >= 4 && maxIndex < 16) want = maxIndex + 1;
     } __except (EXCEPTION_EXECUTE_HANDLER) { want = 0; }
     int saved = t_wantWheels;
-    t_wantWheels = want;
+    void* outer = t_chassisMade;
+    t_wantWheels = want; t_chassisMade = nullptr;
     SetParts_orig(vehicle, container);
-    t_wantWheels = saved;
+    if (t_chassisMade) { moto::Made(vehicle, t_chassisMade); tanker::Made(vehicle, t_chassisMade); }
+    t_wantWheels = saved; t_chassisMade = outer;
 }
 
 // ---- tire states of wheels 4+ (see tools/carbodies/patch_ea_sixwheel4.py for the analysis; GOG addresses, bytes checked) ----
@@ -2130,6 +2209,7 @@ static void ApplyAction_hook(void* chassis, float dt) {
     }
 }
 static void ChassisDtor_hook(void* chassis) {
+    moto::Gone(chassis); tanker::Gone(chassis); paint::Gone(chassis);
     for (auto& slot : g_wheelExt) {
         WheelExt* e = slot;
         if (e && e->chassis == chassis && InterlockedCompareExchangePointer((PVOID volatile*)&slot, nullptr, e) == e) delete e;
@@ -2302,12 +2382,12 @@ static HookState g_hooks[4];
 static uint32_t g_hHook;
 static bool g_hookOk;
 static uintptr_t A_LandGetVelocity = 0x140580830, A_VehGetTransform = 0x1405752D0;
-static const float HOOK_LEN = 0.50f, HOOK_CONE = 0.60f;     // pivot to the block's middle, m; cosine of the widest swing (the boom is 63 degrees off plumb)
+static const float HOOK_CONE = 0.60f;                       // cosine of the widest swing (the booms are 63 and 67 degrees off plumb)
 static double Now() {
     LARGE_INTEGER f, c; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&c);
     return (double)c.QuadPart / (double)f.QuadPart;
 }
-static void HookSwing(uint8_t* v, void* ctrl, int joint) {
+static void HookSwing(uint8_t* v, void* ctrl, int joint, const float HOOK_LEN) {    // pivot to the block's middle, m
     double now = Now();
     HookState* s = nullptr;
     for (auto& h : g_hooks) if (h.v == v) { s = &h; break; }
@@ -2447,17 +2527,22 @@ static void LogRigPart(uint8_t* v, void* ctrl, const char* name, int joint) {
 
 static void AxleJoint_hook(uint8_t* v, unsigned axleJoint, unsigned underJoint, unsigned char a, unsigned char b) {
     AxleJoint_orig(v, axleJoint, underJoint, a, b);
+    if (a == 0) { PERF(CARS); paint::Car(v); }              // the collection's cars with a second paint (paint/paint.h)
     if (a != 2 || b != 3 || !axleJoint) return;
     void** wheels = *(void***)(v + 0x670);
     if (!wheels || *(void***)(v + 0x678) - wheels < 6 || !wheels[4] || !wheels[5]) return;
+    PERF(RIG);
     void* ctrl = ((GetAnimControlFn)A_GetAnimControl)(v + 0x6B0);
     if (!ctrl) return;
+    paint::Seen(v);                                         // the trucks with painted models change colour (paint/paint.h)
     int hook = g_hookOk ? ((FindBoneFn)A_FindBone)(ctrl, &g_hHook) : 0;
-    if (hook > 0) { HookSwing(v, ctrl, hook); return; }
     int axle = ((FindBoneFn)A_FindBone)(ctrl, &g_hRigAxle);
+    if (hook > 0) HookSwing(v, ctrl, hook, 0.50f);
     if (axle <= 0) return;                                  // another six-wheel vehicle
-    g_rigVehicle = v;
-    if (g_bladesOk) RigBlades(wheels);
+    if (((FindBoneFn)A_FindBone)(ctrl, &g_hHook) <= 0) {    // the War Rig (the canal truck has no blades)
+        g_rigVehicle = v; tanker::SeenRig(v);
+        if (g_bladesOk) RigBlades(wheels);
+    }
     AxleJoint_orig(v, (unsigned)axle, 0, 4, 5);
     RigJoint c1 = {}, c2 = {};
     ((JointFn)A_GetJoint)(ctrl, (int)axleJoint, &c1);
@@ -2502,6 +2587,7 @@ static void UseSteamTruckAddresses() {
     A_VehGetTransform = 0x1421A15D0;
 }
 
+static void TankerBlades(uint8_t* v) { void** wheels = *(void***)(v + 0x670); if (g_bladesOk && wheels && *(void***)(v + 0x678) - wheels >= 4) RigBlades(wheels); }
 static void InstallRigAxles() {                             // fixed addresses (the caller checked the build), first bytes checked
     const struct { uintptr_t at; uint8_t b[8]; } want[] = {
         { A_AxleJoint, { 0x85, 0xD2, 0x0F, 0x84, (uint8_t)(g_truckSteam ? 0xCE : 0xCC), 0x04, 0x00, 0x00 } }, { A_FindBone, { 0x48, 0x89, 0x5C, 0x24, 0x10, 0x57, 0x48, 0x83 } },
@@ -2511,6 +2597,7 @@ static void InstallRigAxles() {                             // fixed addresses (
         if (memcmp((const void*)w.at, w.b, sizeof(w.b)) != 0) { LogLine("rig axles: code differs at %llX, off", (unsigned long long)w.at); return; }
     static const uint8_t linked[] = { 0x48, 0x89, 0x5C, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x30 };
     g_bladesOk = memcmp((const void*)A_GetLinked, linked, sizeof(linked)) == 0;
+    tanker::g_blades = TankerBlades; tanker::g_ordered = paint::WithTanker;
     static const uint8_t collides[] = { 0x4C, 0x8B, 0xDC, 0x49, 0x89, 0x5B, 0x08, 0x57 };
     MH_STATUS bc = MH_ERROR_NOT_EXECUTABLE;
     if (EA_RIGLOG && g_bladesOk && !g_truckSteam && memcmp((const void*)A_WheelCollides, collides, sizeof(collides)) == 0) {
@@ -2620,6 +2707,7 @@ static void InstallTireExt() {
 
 static void* ChassisCtor_hook(void* chassis, void* pfx, void* body) {
     void* r = ChassisCtor_orig(chassis, pfx, body);
+    t_chassisMade = chassis;
     int want = t_wantWheels;
     if (want > 4 && !g_tireExtReady) {
         t_wantWheels = 0;
@@ -2992,6 +3080,12 @@ static void InstallMod() {
     InstallOwnCarHooks();
     InstallFullEntry();
     InstallMoreWheels();
+    if (g_tireExtReady) moto::Init(LogLine, Jenkins);       // needs the chassis constructor and destructor hooks
+    else LogLine("motorcycle: off (the vehicle hooks are not in place)");
+    InstallHorn();
+    InstallTanker();
+    InstallPaint();
+    moto::g_everyFrame = EveryFrame;
 #if EA_STEAMDIAG
     InstallSteamDiag();
 #endif

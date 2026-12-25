@@ -1,15 +1,74 @@
-# Mad Max – Enhanced Garage (v0.9.3-beta1)
+# Mad Max – Enhanced Garage: Rideable MOTORCYCLE and WAR RIG (v0.9.4-beta4)
 
 *Enhanced Garage was called Enhanced Archangels until 0.9.2. Only the name changed: its files keep the old one
 (`scripts\EnhancedArchangels.asi`, `EnhancedArchangels.log`), so installing over the previous version still works.*
 
 Four new Archangels, a bonus for every Archangel, fixes for the screens
-that never expected more than sixteen, and now eleven more cars for your
-vehicle collection.
+that never expected more than sixteen, a motorcycle, twelve more
+cars for your vehicle collection, and the War Rig with its tanker.
 
 **This is a beta.** Back up your saves before trying it.
 
-## What's new in 0.9.3-beta1
+## What's new in 0.9.4-beta4
+
+**Two packages again: GOG and Steam.** Download the one for your version of the game; they don't mix.
+
+### A motorcycle
+
+**Vicious Cycle** comes **already unlocked** in the vehicle collection.
+
+* **Its own handling.** It leans into the turns, slides its tail on the
+  handbrake and lifts a wheel over a crest. In the air you balance it.
+* **Max rides it.** He swings a leg over the saddle, puts a foot down when it
+  stops and pushes it back with his feet. He draws the shotgun from the bag and
+  fires from the saddle.
+* **It throws you off.** Hit something hard or land badly and Max flies. The
+  bike stays down where it fell, on either side: walk up to it, hold the *enter
+  vehicle* key and he heaves it up.
+* First person view, headlight, refuelling and repairs work as in any other car.
+
+### The War Rig's tanker
+
+The War R.I.P. gets its trailer back. In the cab, standing still, press **T**:
+the tanker comes up behind the truck and drops onto the hitch. Press T again to
+let it go where you are. Drive away, reverse up to it and T hitches it again;
+from farther off, T brings it to you. It needs about 14 m of free ground behind
+the truck. If the tanker blows up, T drops the wreck and T again brings a new one.
+
+You can also choose **War R.I.P. - With Tanker** right on the *Choose Vehicle*
+screen (key **P**): the truck then leaves the stronghold with the tanker hitched.
+The tanker has **blades** on its wheels and a flamethrower on each side.
+
+### Skullbox
+
+A third six-wheel truck, **already unlocked**: a flat-faced cab on a bare frame, a
+V8 forced through her grille and a slot cut in the back wall to look (and shoot)
+behind you.
+
+### Choose the paint
+
+On a stronghold's *Choose Vehicle* screen, press **P** to change the paint of the
+selected vehicle. The name and the pictures follow your choice, and it is remembered.
+
+* **Rustlung and Skullbox:** Black Tar, Racing Paint, Raw Steel.
+* **Vicious Cycle:** Base Rust, Black Tar, War Boy.
+* **Captured cars** of Scrotus and Roadkill, and Stank Gum's Hardbody, Killcart,
+  Intruder and Processor: the second paint the game made for them.
+
+### A horn
+
+Press **H** in anything you drive: one horn for the cars, one for the
+motorcycle and an air horn for the trucks.
+
+Both keys can be changed, or switched off, in `scripts\EnhancedArchangels.ini`.
+
+### Also new
+
+* **Grime Reaper.** New paint, with the rust, dust and grime of the game's own
+  cars, and a rear bumper of welded steel.
+* **War R.I.P.** Its description now speaks of the flamethrowers.
+
+## What was new in 0.9.3-beta1
 
 **Two packages again: GOG and Steam.** Download the one for your version of the game; they don't mix.
 
@@ -129,7 +188,7 @@ automatically from its build:
 
 1. Copy everything in this package into your Mad Max folder (the one with
    `AVAMain.exe` on GOG, `MadMax.exe` on Steam), merging the `scripts` and
-   `dropzone` folders.
+   `dropzone` folders. Coming from an older version, let it replace the files.
 2. `dinput8.dll` is the Ultimate ASI Loader. If you already have it from
    another mod, keep yours.
 3. Start the game. `scripts\EnhancedArchangels.log` shows what the mod found.
@@ -162,7 +221,10 @@ keeps its parts.
   `a00_vehicle_empty_scrotus_fueler.ee`, two containers no game file spawns,
   and the Land Mover in a new `a00_vehicle_empty_landmover.ee`). Since 0.9.3
   also two new containers, `a00_vehicle_empty_wrecktruck.ee` (Rustlung) and
-  `a00_vehicle_empty_warrig.ee` (War R.I.P.). Another mod that changes the same
+  `a00_vehicle_empty_warrig.ee` (War R.I.P.), and since 0.9.4
+  `a00_vehicle_empty_moto.ee` (Vicious Cycle),
+  `a00_vehicle_empty_canaltruck.ee` (Skullbox) and
+  `a00_vehicle_empty_wartanker.ee` (the tanker). Another mod that changes the same
   files won't work together with this one.
 * Works alongside Enhanced Convoys and Wasteland Storms.
 
@@ -172,6 +234,9 @@ keeps its parts.
 * In the collection grid the pictures of the four new Archangels sit a little
   lower than the others.
 * The new cars' paint does not get dirty or dented.
+* Some of the tanker's parts (axles, flamethrowers, front support) are not joined to the tank yet and seem to float.
+* The tanker stays behind when the game moves you (fast travel, a loaded
+  save): call it again with T.
 * In the Land Mover's collection picture its rear wheels look smaller than
   they are (only the picture: the truck in the game is right).
 
@@ -182,4 +247,6 @@ keeps its parts.
 * **Tsuda Kageyu** for MinHook, **ThirteenAG** for the Ultimate ASI Loader.
 * **Libau Media** for the 1951 coupe the Grime Reaper is built from (CC BY
   4.0, see `THIRD-PARTY-NOTICES.md`).
+* **Wafflz** for the truck Skullbox's cab is built from (CC BY 4.0, see
+  `THIRD-PARTY-NOTICES.md`).
 * **Avalanche Studios** for Mad Max.

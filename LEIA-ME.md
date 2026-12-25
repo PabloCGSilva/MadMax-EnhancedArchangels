@@ -1,15 +1,76 @@
-# Mad Max – Enhanced Garage (v0.9.3-beta1)
+# Mad Max – Enhanced Garage: Rideable MOTORCYCLE and WAR RIG (v0.9.4-beta4)
 
 *O Enhanced Garage se chamava Enhanced Archangels até a 0.9.2. Só o nome mudou: os arquivos continuam com o antigo
 (`scripts\EnhancedArchangels.asi`, `EnhancedArchangels.log`), então instalar por cima da versão anterior continua funcionando.*
 
 Quatro Archangels novos, um bônus para cada Archangel, correções nas telas
-que nunca esperaram mais de dezesseis e, agora, mais onze carros para a sua
-coleção de veículos.
+que nunca esperaram mais de dezesseis, uma motocicleta, doze carros para a
+sua coleção de veículos e o War Rig com o tanque dele.
 
 **Isto é um beta.** Faça backup dos seus saves antes de testar.
 
-## Novidades da 0.9.3-beta1
+## Novidades da 0.9.4-beta4
+
+**De novo dois pacotes: GOG e Steam.** Baixe o da sua versão do jogo; eles não se misturam.
+
+### Uma motocicleta
+
+A **Vicious Cycle** já vem **desbloqueada** na coleção de veículos.
+
+* **Dirigibilidade própria.** Ela inclina nas curvas, escorrega a traseira no
+  freio de mão e levanta a roda nas cristas. No ar, quem equilibra é você.
+* **O Max pilota de verdade.** Ele passa a perna por cima do banco, põe o pé no
+  chão quando ela para e dá ré empurrando com os pés. Tira a escopeta da bolsa
+  e atira montado.
+* **Ela derruba você.** Bata forte ou caia mal de um salto e o Max voa. A moto
+  fica deitada onde caiu, para qualquer um dos lados: chegue perto, segure a
+  tecla de entrar no veículo e ele a levanta.
+* Primeira pessoa, farol, reabastecimento e conserto funcionam como em qualquer
+  carro.
+
+### O tanque do War Rig
+
+O War R.I.P. tem o reboque de volta. Na cabine, parado, aperte **T**: o tanque
+aparece atrás do caminhão e encaixa no engate. T de novo solta o tanque onde
+você estiver. Afaste-se, volte de ré até ele e T engata outra vez; de mais
+longe, T traz o tanque até você. É preciso ter uns 14 m livres atrás do
+caminhão. Se o tanque explodir, T solta a carcaça e T de novo traz outro.
+
+Dá também para escolher **War R.I.P. - With Tanker** direto na tela *Choose
+Vehicle* (tecla **P**): o caminhão já sai da fortaleza com o tanque engatado. O
+tanque tem **lâminas** nas rodas e um lança-chamas de cada lado.
+
+### Skullbox
+
+O terceiro caminhão de seis rodas, **já desbloqueado**: cabine de cara chata sobre o
+chassi nu, um V8 enfiado na grade e uma fresta na parede de trás para olhar (e
+atirar) para trás.
+
+### Escolha a pintura
+
+Na tela *Choose Vehicle* da fortaleza, aperte **P** para trocar a pintura do veículo
+selecionado. O nome e as fotos acompanham a escolha, que fica guardada.
+
+* **Rustlung e Skullbox:** Black Tar, Racing Paint, Raw Steel.
+* **Vicious Cycle:** Base Rust, Black Tar, War Boy.
+* **Carros capturados** do Scrotus e dos Roadkill, e Hardbody, Killcart, Intruder e
+  Processor do Stank Gum: a segunda pintura que o jogo fez para eles.
+
+### Buzina
+
+Aperte **H** em qualquer veículo: uma buzina para os carros, uma para a moto e
+uma a ar para os caminhões.
+
+As duas teclas podem ser trocadas ou desligadas em
+`scripts\EnhancedArchangels.ini`.
+
+### Também mudou
+
+* **Grime Reaper.** Pintura nova, com a ferrugem, a poeira e a sujeira dos
+  carros do próprio jogo, e um para-choque traseiro de aço soldado.
+* **War R.I.P.** A descrição dele agora fala dos lança-chamas.
+
+## O que era novo na 0.9.3-beta1
 
 **De novo dois pacotes: GOG e Steam.** Baixe o da sua versão do jogo; eles não se misturam.
 
@@ -129,7 +190,7 @@ automaticamente pela montagem:
 
 1. Copie tudo deste pacote para a pasta do Mad Max (a que tem o
    `AVAMain.exe` na GOG, `MadMax.exe` na Steam), juntando as pastas `scripts` e
-   `dropzone`.
+   `dropzone`. Vindo de uma versão anterior, deixe substituir os arquivos.
 2. `dinput8.dll` é o Ultimate ASI Loader. Se você já tem ele de outro mod,
    mantenha o seu.
 3. Abra o jogo. `scripts\EnhancedArchangels.log` mostra o que o mod encontrou.
@@ -161,7 +222,9 @@ novo mantém as peças.
   `a00_vehicle_empty_scrotus_fueler.ee`, dois contêineres que nenhum arquivo do
   jogo usa, e o Land Mover num `a00_vehicle_empty_landmover.ee` novo). Desde a 0.9.3
   também dois contêineres novos, `a00_vehicle_empty_wrecktruck.ee` (Rustlung) e
-  `a00_vehicle_empty_warrig.ee` (War R.I.P.). Outro mod
+  `a00_vehicle_empty_warrig.ee` (War R.I.P.) e, desde a 0.9.4,
+  `a00_vehicle_empty_moto.ee` (Vicious Cycle), `a00_vehicle_empty_canaltruck.ee`
+  (Skullbox) e `a00_vehicle_empty_wartanker.ee` (o tanque). Outro mod
   que mude os mesmos arquivos não funciona junto com este.
 * Funciona junto com Enhanced Convoys e Wasteland Storms.
 
@@ -172,6 +235,9 @@ novo mantém as peças.
 * Na grade da coleção, as imagens dos quatro Archangels novos ficam um pouco
   mais baixas que as outras.
 * A pintura dos carros novos não suja nem amassa.
+* Algumas peças do tanque (eixos, lança-chamas e apoio dianteiro) ainda não se ligam a ele e parecem flutuar.
+* O tanque fica para trás quando o jogo muda você de lugar (viagem rápida, save
+  carregado): chame de novo com T.
 * Na imagem da coleção do Land Mover as rodas traseiras parecem menores do que
   são (só na imagem: o caminhão no jogo está certo).
 
@@ -182,4 +248,6 @@ novo mantém as peças.
 * **Tsuda Kageyu** pelo MinHook, **ThirteenAG** pelo Ultimate ASI Loader.
 * **Libau Media** pelo cupê 1951 do qual o Grime Reaper foi feito (CC BY 4.0,
   veja `THIRD-PARTY-NOTICES.md`).
+* **Wafflz** pelo caminhão do qual a cabine do Skullbox foi feita (CC BY 4.0, veja
+  `THIRD-PARTY-NOTICES.md`).
 * **Avalanche Studios** pelo Mad Max.
