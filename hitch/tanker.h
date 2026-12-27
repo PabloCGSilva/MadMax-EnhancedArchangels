@@ -26,16 +26,23 @@ struct Addresses {
                                                          // of the car registered as "flame_pipe" (flame_handler.xpy, register_as_vehicle_activated_weapon)
     uintptr_t Flame;                                     // CFlameObject's vtable; +0x310 = it burns
     uint64_t more[3];                                    // the first bytes of IsAI..WeaponOff
+    uintptr_t Share; uint64_t share;                     // CVehicle::SetHealthPercentage(0..1): through the car's own health script, as damage in play; its first bytes
+    uintptr_t Play;                                      // CEffectSpawner::Play; PLAY_IS = its first bytes, alike in both
+    uintptr_t Places; uint64_t places;                   // CCarCombatMap::UpdatePointTransforms; its first bytes
+    uintptr_t FlameOn, FlameOff; uint64_t flame;         // CFlameObject::Activate, Deactivate (its effect and what it burns); the first bytes of both
 };
+static const uint64_t PLAY_IS = 0x7481B60F28EC8348ULL;
 static const Addresses BUILDS[] = {
     { 0x566520B2, &hitch::GOG, 0x1402E19D0, 0x1402E2320, 0x140548C60, 0x140562EB0, 0x1405099D0, 0x140530420, 0x140530400, 0x140530460, 0x14045C7B0, 0x14045C630, 0x140849180, 0x1400BE080,
       { 0x83485708244C8948ULL, 0x83485708244C8948ULL, 0x80EC814857565540ULL, 0x48C28B4C28EC8348ULL, 0xF0C28B00000001BAULL, 0xB24E0D8B48D18B48ULL, 0x48D18B4828EC8348ULL,
         0x8B011EB211058B4CULL, 0x83485518245C8948ULL, 0x80EC814857C48B48ULL, 0x4854415756555340ULL, 0x8D49565355DC8B4CULL },
-      0x1405A8AE0, 0x14059F930, 0x14059F9A0, 0x1411D9328, { 0x8B4820EC83485340ULL, 0x74894810245C8948ULL, 0x74894810245C8948ULL } },
+      0x1405A8AE0, 0x14059F930, 0x14059F9A0, 0x1411D9328, { 0x8B4820EC83485340ULL, 0x74894810245C8948ULL, 0x74894810245C8948ULL },
+      0x1405A8990, 0x000080EC81485340ULL, 0x1406AE630, 0x14009C9D0, 0x482048894CC48B48ULL, 0x14029BE60, 0x14029BED0, 0xB98020EC83485340ULL },
     { 0x5628A448, &hitch::STEAM, 0x141EB2410, 0x141EB2E10, 0x142171820, 0x14218D5B0, 0x14212B750, 0x1421570A0, 0x142157080, 0x1421570F0, 0x142066D10, 0x142066B80, 0x14252F170, 0x141C47CE0,
       { 0x83485708244C8948ULL, 0x83485708244C8948ULL, 0x0080EC8148575655ULL, 0x48D0894928EC8348ULL, 0xF0D08900000001BAULL, 0x7DCE0D8B48CA8948ULL, 0x48CA894828EC8348ULL,
         0x8BFF6A7D81058B4CULL, 0x83485518245C8948ULL, 0x80EC814857E08948ULL, 0x8148544157565553ULL, 0x8D49565355E38949ULL },
-      0x1421DD2D0, 0x1421D3880, 0x1421D38F0, 0x14126CD08, { 0xCB894820EC834853ULL, 0x74894810245C8948ULL, 0x74894810245C8948ULL } },
+      0x1421DD2D0, 0x1421D3880, 0x1421D38F0, 0x14126CD08, { 0xCB894820EC834853ULL, 0x74894810245C8948ULL, 0x74894810245C8948ULL },
+      0x1421DD170, 0x00000080EC814853ULL, 0x142304BC0, 0x141C23990, 0x482048894CE08948ULL, 0x141E664E0, 0x141E66550, 0x10B98020EC834853ULL },
 };
 static const Addresses* A;
 
@@ -60,9 +67,10 @@ static ULONGLONG g_asked, g_docked, g_drop;              // when it was asked fo
 static float g_k;                                        // the camera: 0 the truck's own distance .. 1 the pair's
 static uint32_t g_hRig, g_hHook;
 static uint8_t* volatile g_made[64]; static volatile LONG g_madeN;
+static uint8_t* volatile g_placed[16]; static volatile LONG g_placedN;      // leaders whose escorts' places were moved in time (h_Places)
 
 static void MadeRig(uint8_t* vehicle);
-static void Made(void* vehicle, void*) { g_made[(InterlockedIncrement(&g_madeN) - 1) & 63] = (uint8_t*)vehicle; if (g_id && !g_car) g_also = (uint8_t*)vehicle; MadeRig((uint8_t*)vehicle); }
+static void Made(void* vehicle, void*) { g_made[(InterlockedIncrement(&g_madeN) - 1) & 63] = (uint8_t*)vehicle; if (g_id && !g_car) g_also = (uint8_t*)vehicle; for (auto& p : g_placed) if (p == vehicle) p = nullptr; MadeRig((uint8_t*)vehicle); }
 static bool IsVehicle(const uint8_t* car) { for (auto& m : g_made) if (m == car) return true; return false; }
 
 // the War R.I.P.: the joint of its third axle, and no crane hook
@@ -81,11 +89,12 @@ static float Speed(uint8_t* car) {
 static bool Dead(const uint8_t* car) { __try { return *(const float*)(car + 0x184) <= 0.f; } __except (EXCEPTION_EXECUTE_HANDLER) { return true; } }
 
 // where it stands when its pin is on the plate: straight behind the truck, its axles on the ground there
-static bool Behind(const uint8_t* truck, Mat4& m, float* pin) {
+// clear = m farther back than the plate: a tanker that appeared right on it threw the convoy's truck off at 40-90 m/s in 3 of 13 spawns (2026-12-26)
+static bool Behind(const uint8_t* truck, Mat4& m, float* pin, float clear = 0.f) {
     const float* t = (const float*)(truck + 0x208);
     if (t[5] < 0.8f) { Say("tanker: the truck does not stand"); return false; }
     hitch::At(truck, PLATE, pin);
-    float bx = t[8], bz = t[10]; const float l = sqrtf(bx * bx + bz * bz); bx /= l; bz /= l;
+    float bx = t[8], bz = t[10]; const float l = sqrtf(bx * bx + bz * bz); bx /= l; bz /= l; pin[0] += bx * clear; pin[2] += bz * clear;
     const float ground = moto::GroundY(pin[0] + bx * AXLES, pin[1] + 3.f, pin[2] + bz * AXLES);
     float rise = ground + RIDE + PIN[1] - pin[1];
     if (rise < -4.f || rise > 4.f) { Say("tanker: no ground for it behind the truck (%.1f m)", rise); return false; }
@@ -375,11 +384,13 @@ static void Aim(Fire& f, float z, ULONGLONG now) {
 // ---- the enemy convoy's leader with the War R.I.P.'s body (tools/carbodies/build_convoy_leader.py) comes with a tanker of its own
 struct Rig { uint8_t* volatile car; volatile ULONGLONG seen; };
 static Rig g_rigs[8];
-static void SeenRig(uint8_t* car) {                      // from the axles' hook, any thread: this one is alive and near
+static Rig g_trucks[8]; static int g_tries[8];           // our other trucks (Rustlung); how often its escorts' places were tried, 100 = done
+static void SeenRig(uint8_t* car, Rig (&rigs)[8] = g_rigs) {      // from the axles' hook, any thread: this one is alive and near
     const ULONGLONG now = GetTickCount64();
-    for (Rig& r : g_rigs) if (r.car == car) { r.seen = now; return; }
-    for (Rig& r : g_rigs) { uint8_t* was = r.car; if ((!was || now - r.seen > 5000) && InterlockedCompareExchangePointer((PVOID volatile*)&r.car, car, was) == was) { r.seen = now; return; } }
+    for (Rig& r : rigs) if (r.car == car) { r.seen = now; return; }
+    for (Rig& r : rigs) { uint8_t* was = r.car; if ((!was || now - r.seen > 5000) && InterlockedCompareExchangePointer((PVOID volatile*)&r.car, car, was) == was) { r.seen = now; return; } }
 }
+static void SeenTruck(uint8_t* car) { SeenRig(car, g_trucks); }
 #if TANKER_LOG
 // how an enemy War R.I.P. comes into the world: where it is, how fast, and the vehicles around it in its own axes (right, up, back)
 static uint8_t* g_traced; static int g_traceLeft;
@@ -400,31 +411,141 @@ static void TraceFrame() {
     if (g_traceLeft > 0 && g_traced) { const int k = 90 - g_traceLeft--; if (k < 20 || k % 10 == 0) Trace("frame", g_traced); }
 }
 #endif
-struct Convoy { uint8_t *truck, *truckChassis; uint32_t id; uint8_t *car, *chassis; ULONGLONG asked, docked, next; bool done, spread; };
+struct Convoy { uint8_t *truck, *truckChassis; uint32_t id; uint8_t *car, *chassis; ULONGLONG asked, docked, next; bool done, spread, blown; unsigned burns; };
 static Convoy g_convoy;
 // The escorts' places (convoy_map in car_combat.blo) are made for a leader 6.6 m long: 10 and 18 m behind it, which the road's curve draws together to 4 and 11.
 // The War R.I.P. is 11.4 m and tows 10 more: an escort appeared inside it and it was thrown off the map (tests leader3, leader5). Its own copy of the places
 // is stretched before they come: they appear there (graph node VehicleGetCarCombatDirectorTransform) and drive there.
 // CVehicle +0x2E8 = its CCarCombatDirector, +0x300 = the CCarCombatMap { points' begin, end; min +0x20, max +0x2C }, a point (0x60): id, place +0x28, in the world +0x1C
 static const float SPREAD_BACK = 24.f, SPREAD_FRONT = 3.5f;
-static bool Spread(uint8_t* car) {
+static bool Spread(uint8_t* car, const float back = SPREAD_BACK, const float front = SPREAD_FRONT) {
     __try {
         uint8_t* d = *(uint8_t**)(car + 0x2E8); if (!d) return false;
         uint8_t* map = d + 0x300; uint8_t *b = *(uint8_t**)map, *e = *(uint8_t**)(map + 8);
         if (!b || e <= b || (e - b) % 0x60 || e - b > 0x60 * 32) return false;
         char line[600]; int n = sprintf_s(line, "convoy: %d places of the escorts, to %.1f:", (int)((e - b) / 0x60), *(float*)(map + 0x34));
         for (uint8_t* p = b; p < e; p += 0x60) {
-            float& z = *(float*)(p + 0x30); const float was = z; z += z > 0.f ? SPREAD_BACK : z < 0.f ? -SPREAD_FRONT : 0.f;
+            float& z = *(float*)(p + 0x30); const float was = z; z += z > 0.f ? back : z < 0.f ? -front : 0.f;
             if (n < 540) n += sprintf_s(line + n, sizeof line - n, " (%.1f %.1f>%.1f)", *(float*)(p + 0x28), was, z);
         }
-        *(float*)(map + 0x28) -= SPREAD_FRONT; *(float*)(map + 0x34) += SPREAD_BACK;
+        *(float*)(map + 0x28) -= front; *(float*)(map + 0x34) += back;
         Say("%s", line);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { Say("convoy: fault while moving the escorts' places"); return true; }
 }
+static bool Placed(const uint8_t* car) { for (auto& p : g_placed) if (p == car) return true; return false; }
 static const float NOZZLE = 2.f, NOZZLE_TANK = -2.475f;  // z of the nozzles: build_warrig.py's burners, build_tanker.py BURNER_AT
 static bool g_convoyOn = true;
+static bool g_convoyTank = true;                         // [Tanker] Convoys=0: the War R.I.P. leads without its tanker
+static const float SPREAD_BACK_ALONE = 10.f;             // the escorts behind it then: 11.4 m of truck, nothing towed
 static bool IsAI(uint8_t* car) { __try { return g_ai && ((bool (*)(void*))A->IsAI)(car); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; } }
+// CCarCombatMap::UpdatePointTransforms(where, dt, ..), the map in CCarCombatDirector at +0x300, the vehicle it goes with at +0x220: works out where the places are in the world
+// (UpdateMapPositions around it is never called: the compiler put it into UpdatePostSim, found 2026-12-26 when the first hook stayed silent). The convoy's graph asks for them as soon as the leader
+// is there, before our own frame: once in some births an escort still appeared at an old place, inside the truck, which was thrown at 300 m/s (test spawns1, 2026-12-26). So they are
+// moved here, before the game works them out for the first time
+typedef void (*Places_t)(uint8_t*, const void*, float, void*); static Places_t o_Places;
+static void h_Places(uint8_t* map, const void* where, float dt, void* more) {
+    __try {
+        uint8_t* director = map - 0x300;
+        uint8_t* car = *(uint8_t**)(director + 0x220);
+        if (car && g_convoyOn && !Placed(car) && *(uint8_t**)(car + 0x2E8) == director) if (const uint8_t* chassis = (const uint8_t*)hitch::Chassis(car)) if (chassis[0x481] != 6 || ((void* (*)(void*))moto::A->AnimControl)(car + 0x6B0)) {      // its joints tell which truck it is
+            const bool six = chassis[0x481] == 6, rip = six && IsTruck(car);
+            if (!six || Spread(car, !rip ? 4.f : g_convoyTank ? SPREAD_BACK : SPREAD_BACK_ALONE, rip ? SPREAD_FRONT : 0.5f)) {      // a car of the game's: looked at once
+                g_placed[(InterlockedIncrement(&g_placedN) - 1) & 15] = car;
+                if (six) Say("convoy: %p leads, its escorts' places moved before the game uses them", car);
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    o_Places(map, where, dt, more);
+}
+// Rustlung (8.5 m) or Skullbox (7.4 m) leading a convoy, nothing towed: the escorts' places move a little
+static void TrucksFrame(ULONGLONG now) {
+    static uint8_t* had[8];
+    for (int i = 0; i < 8; i++) {
+        uint8_t* car = g_trucks[i].car;
+        if (car != had[i]) { had[i] = car; g_tries[i] = 0; }
+        if (!car || g_tries[i] >= 30 || now - g_trucks[i].seen > 500 || Dead(car) || !IsAI(car)) continue;
+        if (Placed(car) || Spread(car, 4.f, 0.5f)) { g_tries[i] = 100; Say("convoy: one of our trucks leads (%p)", car); } else g_tries[i]++;
+    }
+}
+// The convoy's fuel is in the tanker (Pablo 2026-12-26: the War R.I.P. takes the fuel truck's place, but not with one shot): it bursts when little more than half of it is left and takes
+// 60 % of the truck with it. Before, the truck drove on as if nothing had happened
+static const float BURST = 55.f, BLAST = 60.f, CLEAR = 5.f;    // CLEAR: hitched, the tank's front is 0.21 m over the truck's rear wheels: a truck still bouncing after its birth touches it
+static float Health(const uint8_t* car) { __try { return *(const float*)(car + 0x184); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0.f; } }      // of 100, the body's
+static void Share(uint8_t* car, float left) { __try { ((void (*)(void*, float))A->Share)(car, left / 100.f); } __except (EXCEPTION_EXECUTE_HANDLER) { Say("convoy: fault in the health of %p", car); } }
+static bool g_blasts, g_burns;
+// Before that it burns (Pablo 2026-12-26: flames around the tank after some damage, before it explodes). The tanker's container has the fires of every car, which the game lights on a
+// burning wheel or a dead car: each is put at its place on the tank and lit when no more than `below` percent of the tank is left
+struct Flame { const char* name; float below, at[3]; uint32_t hash; };
+static Flame g_flames[] = {
+    { "effect.wheel.rear.right.burning", 85.f, { 1.45f, 2.6f, -5.6f } }, { "effect.damageystem.FireDamage", 85.f, { -1.3f, 2.6f, -2.2f } },
+    { "effect.wheel.front.left.burning", 75.f, { -1.45f, 2.6f, 0.6f } }, { "effect.death.fire", 75.f, { 0.f, 4.2f, -3.4f } },
+    { "effect.wheel.front.right.burning", 65.f, { 1.45f, 2.6f, -0.8f } }, { "effect.wheel.rear.left.burning", 65.f, { -1.45f, 2.6f, -6.8f } },
+};
+static uint8_t* Child(uint8_t* object, uint32_t name, int deep = 0) {      // CGameObject: its name's hash at +0x20, its children { object, count } at +0x90..+0x98
+    uint8_t **c = *(uint8_t***)(object + 0x90), **end = *(uint8_t***)(object + 0x98);
+    if (!c || end < c || end - c > 2 * 4096) return nullptr;
+    for (; c < end; c += 2) if (*c) { if (*(const uint32_t*)(*c + 0x20) == name) return *c; if (deep < 3) if (uint8_t* f = Child(*c, name, deep + 1)) return f; }
+    return nullptr;
+}
+static void Burn(Convoy& c) {
+    const float tank = Health(c.car); if (!g_burns || tank <= 0.f) return;
+    for (int i = 0; i < (int)_countof(g_flames); i++) if (!(c.burns & 1u << i) && tank <= g_flames[i].below) __try {
+        c.burns |= 1u << i; uint8_t* f = Child(c.car + 8, g_flames[i].hash); if (!f) { Say("convoy: the tanker has no %s", g_flames[i].name); continue; }
+        float* m = (float*)(f + 0xE0); memset(m, 0, 64); m[0] = m[5] = m[10] = m[15] = 1.f; memcpy(m + 12, g_flames[i].at, 12);
+        ((void (*)(void*))A->Play)(f); Say("convoy: the tanker burns at %.0f (%s)", tank, g_flames[i].name);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { g_burns = false; Say("convoy: fault in the tanker's fire, none from now on"); }
+}
+// The fuel truck's big jet hangs on the truck itself, 3 m behind its cab, and the game lights it under a quarter of the truck's health. With a tanker behind it comes out of the hatch in the
+// tanker's rear end (Pablo 2026-12-27: "the flames need to come from the rear end of the tanker, not of the war rig") and sooner: in bursts once the truck or the tank has lost some of its
+// health, without a stop under JET_ALL. Without the tanker it is the game's again, and once the tanker has blown up there is no fuel left to burn
+static const float JET_TRUCK = 70.f, JET_TANK = 85.f, JET_ALL = 40.f; static const ULONGLONG JET_ON = 3500, JET_OFF = 2500;
+static const float HATCH[16] = { 0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 0.f, 0.f, -1.f, 0.f, 0.f, 0.f, 0.f, 2.9f, 2.45f, 1.f };      // in the tanker's axes; the effect shoots along its own x
+static bool g_jets; static uint32_t g_hJet[2];           // effect.flamethrower, .splutter: children of the truck itself (its side burners' hang deeper)
+struct Jet { uint8_t *truck, *effect[2], *flame; float was[2][16]; bool moved, lit; ULONGLONG next; };
+static Jet g_jet;
+static void FindJet(uint8_t* truck) {
+    g_jet = {}; g_jet.truck = truck;
+    uint8_t **c = *(uint8_t***)(truck + 8 + 0x90), **end = *(uint8_t***)(truck + 8 + 0x98);
+    if (!c || end < c || end - c > 2 * 4096) return;
+    for (; c < end; c += 2) for (int i = 0; i < 2; i++) if (*c && *(const uint32_t*)(*c + 0x20) == g_hJet[i]) { g_jet.effect[i] = *c; memcpy(g_jet.was[i], *c + 0xE0, 64); }
+    if (g_jet.effect[0]) for (uint8_t **k = *(uint8_t***)(g_jet.effect[0] + 0x90), **e = *(uint8_t***)(g_jet.effect[0] + 0x98); k && k < e; k += 2) if (*k && *(uintptr_t*)*k == A->Flame) g_jet.flame = *k;
+    Say("convoy: the truck's jet of fire: %s", g_jet.flame ? "found" : "NOT FOUND");
+}
+static void LightJet(bool on) {
+    if (!g_jet.flame || (g_jet.flame[0x310] != 0) == on) return;
+    ((void (*)(void*))(on ? A->FlameOn : A->FlameOff))(g_jet.flame);
+    static LONG n; if (InterlockedIncrement(&n) <= 40) Say("convoy: the jet of fire %s", on ? "on" : "off");
+}
+static void MoveJet(Convoy& c, bool hitched, ULONGLONG now) {
+    if (!g_jets) return;
+    __try {
+        if (g_jet.truck != c.truck) FindJet(c.truck);
+        if (!g_jet.flame) return;
+        if (!hitched) {
+            if (g_jet.moved) for (int i = 0; i < 2; i++) if (g_jet.effect[i]) memcpy(g_jet.effect[i] + 0xE0, g_jet.was[i], 64);
+            if (g_jet.moved || c.blown) LightJet(false);
+            g_jet.moved = false; return;
+        }
+        const float *t = (const float*)(c.car + 0x208), *p = (const float*)(c.truck + 0x208); float w[16] = {}, m[16] = {};
+        for (int r = 0; r < 4; r++) for (int k = 0; k < 3; k++) { for (int i = 0; i < 3; i++) w[4 * r + k] += HATCH[4 * r + i] * t[4 * i + k]; if (r == 3) w[12 + k] += t[12 + k] - p[12 + k]; }
+        for (int r = 0; r < 4; r++) for (int k = 0; k < 3; k++) for (int i = 0; i < 3; i++) m[4 * r + k] += w[4 * r + i] * p[4 * k + i];      // into the truck's axes: its children's places are in them
+        m[15] = 1.f;
+        for (int i = 0; i < 2; i++) if (g_jet.effect[i]) memcpy(g_jet.effect[i] + 0xE0, m, 64);
+        g_jet.moved = true;
+        const float truck = Health(c.truck), tank = Health(c.car);
+        if (truck <= 0.f || (truck > JET_TRUCK && tank > JET_TANK)) return;
+        if (truck <= JET_ALL) { LightJet(true); return; }
+        if (now > g_jet.next) { g_jet.lit = !g_jet.lit; g_jet.next = now + (g_jet.lit ? JET_ON : JET_OFF); LightJet(g_jet.lit); }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { g_jets = false; Say("convoy: fault in the jet of fire, the game's own from now on"); }
+}
+static void Blow(Convoy& c, hitch::Link& l) {
+    const float truck = Health(c.truck), tank = Health(c.car); c.blown = true;
+    hitch::Unhitch("the tanker blows up", l);
+    if (tank > 0.f) Share(c.car, 0.f);
+    Share(c.truck, fmaxf(truck - BLAST, 0.f));
+    Say("convoy: the tanker blew up at %.0f, the truck %.0f -> %.0f", tank, truck, Health(c.truck));
+}
 static void ConvoyFrame(ULONGLONG now, float dt) {
 #if TANKER_LOG
     TraceFrame();
@@ -439,10 +560,10 @@ static void ConvoyFrame(ULONGLONG now, float dt) {
     }
     if (!c.truck) return;
     const bool led = !Dead(c.truck) && IsAI(c.truck);
-    if (g_convoyOn && !c.spread) c.spread = Spread(c.truck);
-    if (g_convoyOn && led && !c.id && !c.done && now > c.next) {
+    if (g_convoyOn && !c.spread) c.spread = Placed(c.truck) || Spread(c.truck, g_convoyTank ? SPREAD_BACK : SPREAD_BACK_ALONE);
+    if (g_convoyOn && g_convoyTank && led && !c.id && !c.done && now > c.next) {
         Mat4 m; float pin[3]; c.next = now + 1000;
-        if (Behind(c.truck, m, pin) && Order(m, c.id, 700.f)) c.asked = now;
+        if (Behind(c.truck, m, pin, CLEAR) && Order(m, c.id, 700.f)) c.asked = now;
     }
     if (c.id && !c.car) {
         if ((c.car = Find(c.id)) != nullptr) { c.chassis = hitch::Chassis(c.car); Of(g_fires[3], c.car); Say("convoy: its tanker is here after %.1f s (%p)", (now - c.asked) / 1000.f, c.car); }
@@ -453,7 +574,11 @@ static void ConvoyFrame(ULONGLONG now, float dt) {
         if (!led) c.done = true;
         else if (!c.docked) {
             Mat4 m; float pin[3]; static const float still[3] = {};
-            if (now > c.next) { c.next = now + 500; if (Behind(c.truck, m, pin)) { moto::SetCar(m, (const float*)(*(uint8_t**)(c.truckChassis + 8) + 0xE0), still, c.car); c.docked = now; } }
+            if (now > c.next) { c.next = now + 500; if (Behind(c.truck, m, pin)) { moto::SetCar(m, (const float*)(*(uint8_t**)(c.truckChassis + 8) + 0xE0), still, c.car); c.docked = now;
+#if TANKER_LOG
+                Trace("docked", c.truck); g_traced = c.truck; g_traceLeft = 90;
+#endif
+            } }
         } else if (now - c.docked >= 40) {
             if (hitch::Hitch(c.truck, PLATE, c.car, PIN, l)) c.done = true; else if (now - c.docked > 500) c.docked = 0;
         }
@@ -461,9 +586,11 @@ static void ConvoyFrame(ULONGLONG now, float dt) {
     if (l.instance) {
         const float apart = hitch::Apart(l);
         if (apart > 1.5f) { Say("convoy: %.1f m apart", apart); hitch::Unhitch("torn off", l); }
+        else if (g_blasts && led && !c.blown && Health(c.car) < BURST) Blow(c, l);
         else if (Dead(c.car)) hitch::Unhitch("the tanker is destroyed", l);
-        else { Haul(dt, l); Roll(dt, l); hitch::BeforeStep(l.trailerChassis, l); }
+        else { if (led) Burn(c); Haul(dt, l); Roll(dt, l); hitch::BeforeStep(l.trailerChassis, l); }
     }
+    if (led && c.car) MoveJet(c, l.instance != 0, now);
     if (led) { Aim(g_fires[2], NOZZLE, now); if (c.car && l.instance) Aim(g_fires[3], NOZZLE_TANK, now); else Switch(g_fires[3], false); }
     else { Switch(g_fires[2], false); Switch(g_fires[3], false); }
 #if TANKER_LOG
@@ -493,6 +620,7 @@ static void Gone(void* chassis) {
     if (truck) Of(g_fires[1], nullptr);
     hitch::Gone(chassis); ConvoyGone(chassis);
     for (Rig& r : g_rigs) if (r.car) __try { if (hitch::Chassis(r.car) == chassis) r.car = nullptr; } __except (EXCEPTION_EXECUTE_HANDLER) { r.car = nullptr; }
+    for (Rig& r : g_trucks) if (r.car) __try { if (hitch::Chassis(r.car) == chassis) r.car = nullptr; } __except (EXCEPTION_EXECUTE_HANDLER) { r.car = nullptr; }
     if (chassis == g_chassis) { Of(g_fires[0], nullptr); Say("tanker: gone"); g_through = nullptr; g_car = nullptr; g_chassis = nullptr; g_id = 0; g_wanted = false; g_drop = 0; }
     else if (truck) g_drop = GetTickCount64() + 3000;    // its truck went with it on the pin: it goes too
 }
@@ -514,7 +642,7 @@ static void Frame() {                                    // once a frame, game t
         }
         Of(g_fires[1], hitch::g_link.instance ? hitch::g_link.truck : nullptr); Of(g_fires[0], g_car);
         Switch(g_fires[0], hitch::g_link.instance && Burns(g_fires[1]));
-        ConvoyFrame(now, dt);
+        ConvoyFrame(now, dt); TrucksFrame(now);
         if (g_blades) for (uint8_t* car : { g_car, g_convoy.car }) if (car) g_blades(car);
     } __except (EXCEPTION_EXECUTE_HANDLER) { static int n; Say("tanker: fault"); if (++n > 5) { g_key = 0; A = nullptr; g_through = nullptr; } }
 #if TANKER_LOG
@@ -539,10 +667,17 @@ static void Init(SayFn say, uint32_t (*hash)(const char*), int key, const char* 
     if (!A || !hitch::Init(say, A->link)) { A = nullptr; return; }
     g_ai = A->IsAI != 0;
     for (int i = 0; g_ai && i < 3; i++) if (*(const uint64_t*)(&A->IsAI)[i] != A->more[i]) { Say("tanker: the game's code differs at %llX: no flames, no convoy", (unsigned long long)(&A->IsAI)[i]); g_ai = false; }
+    g_blasts = *(const uint64_t*)A->Share == A->share; if (!g_blasts) Say("tanker: the game's code differs at %llX: a convoy's tanker does not hurt its truck", (unsigned long long)A->Share);
+    g_burns = *(const uint64_t*)A->Play == PLAY_IS; if (!g_burns) Say("tanker: the game's code differs at %llX: a convoy's tanker does not burn before it bursts", (unsigned long long)A->Play);
+    g_jets = *(const uint64_t*)A->FlameOn == A->flame && *(const uint64_t*)A->FlameOff == A->flame; if (!g_jets) Say("tanker: the game's code differs at %llX: the jet of fire stays on the truck", (unsigned long long)A->FlameOn);
+    g_hJet[0] = hash("effect.flamethrower"); g_hJet[1] = hash("effect.flamethrower.splutter");
+    for (Flame& f : g_flames) f.hash = hash(f.name);
     g_hFlame = hash("flame_pipe"); g_hRig = hash("jnt_rig_axle_2"); g_hHook = hash("jnt_rl_hook"); g_key = key;
     auto hook = [](uintptr_t f, void* to, void** orig) { MH_STATUS s = MH_CreateHook((LPVOID)f, to, orig); return s == MH_OK ? MH_EnableHook((LPVOID)f) : s; };
     const MH_STATUS c = hook(A->OnRayHit, (void*)h_OnRayHit, (void**)&o_OnRayHit), t = hook(moto::A->SetTransform, (void*)h_SetTransform, (void**)&o_SetTransform),
         d = hook(A->Collide, (void*)h_Collide, (void**)&o_Collide);
+    const MH_STATUS p = !A->Places ? MH_ERROR_NOT_EXECUTABLE : *(const uint64_t*)A->Places != A->places ? MH_ERROR_UNSUPPORTED_FUNCTION : hook(A->Places, (void*)h_Places, (void**)&o_Places);
+    if (p != MH_OK) Say("convoy: the escorts' places are moved a little late: %s", MH_StatusToString(p));
     Say("tanker: ready, key %02X (camera %s %s, transform %s)", key, MH_StatusToString(c), MH_StatusToString(d), MH_StatusToString(t));
 }
 }

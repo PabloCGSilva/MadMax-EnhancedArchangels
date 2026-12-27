@@ -13,6 +13,7 @@
 #include <cstring>
 #include "MinHook.h"
 #include "mount_pose.h"
+#include "jump_pose.h"
 #ifndef MOTO_LAB
 #define MOTO_LAB 0
 #endif
@@ -624,6 +625,129 @@ static void RiderApply() {
         }
     } else g_eyeOn = false;
 }
+// ---- an enemy on a motorcycle (part 2): the same pose. His skeleton (skel011, 159 bones) has Max's measures and names under other numbers (tools\carbodies\skel011.py)
+static int FoeBone(int i) {                              // Max's bone -> the enemy's, -1 = he has none
+    return i >= 1 && i <= 7 ? i : i >= 69 && i <= 96 ? i - 5 : i >= 100 && i <= 127 ? i - 8 : i >= 142 && i <= 148 ? i - 16 : i == 151 || i == 152 ? i - 18 : i >= 156 && i <= 163 ? i - 20 : -1;
+}
+static const int FOE_BONES = 159;
+struct Sat { rider::State st; float weight; LARGE_INTEGER last; };                       // one body's way into the pose and out of it
+struct Leap { float t, want; bool left, goes, air; };                // the one behind, on his way to a car (jump_pose.h): t = where in it, want = how long he still waits for his chance
+struct FoeMove { rider::Mount m; volatile bool on; uint8_t* volatile who; volatile float w, wait, quit; float real, ground[2]; uint32_t state; volatile ULONGLONG seen; rider::State st; Sat clock;  volatile bool free, placed; float at[16], put[3], slip; };      // he gets off or on (foe_mount.h)
+struct Foe {
+    uint8_t* volatile who; uint8_t* car; rider::In in; Sat sat; float vel[3], acc[2]; bool on, fresh; float gone; uint8_t* volatile second; Sat pillion; Leap leap; volatile ULONGLONG drawn;
+    FoeMove mv[2]; bool holds, set, lifted; float keep[3], back[2], stay, leans, held, low, up0, lean0;            // [0] the rider, [1] the one behind; the bike held meanwhile
+    bool Busy() const { return mv[0].on || mv[1].on || holds; }
+};      // second: the one behind him, at the same place for the game
+static Foe g_foes[8];                                    // the game thread fills them (FoeInput), h_CharUpdateIK of that character uses his
+static uint8_t* (*g_driver)(uint8_t* car);               // set by the host: who sits at the wheel; null = no pose for enemies
+// in the seat's frame: not getting off, not jumping, not thrown, the bike (m) not on its side
+static bool FoeSeated(const uint8_t* who, const float* m) {
+    const float* q = (const float*)(who + 0x1D8); const float d[3] = { q[12] - m[12], q[13] - m[13], q[14] - m[14] }, x = Dot(d, m), y = Dot(d, m + 4) - 0.863f, z = Dot(d, m + 8) - 0.422f;
+    return x * x + y * y + z * z < 0.01f && Dot(q + 8, m + 8) > 0.95f && Dot(q + 4, m + 4) > 0.95f && m[5] > 0.3f;
+}
+static void FoeInput(uint8_t* car, uint8_t* chassis, float dt) {
+    uint8_t* who = g_driver ? g_driver(car) : nullptr; if (!who || who == g_max) return;
+    Foe* f = nullptr;
+    for (auto& x : g_foes) if (x.who == who) { f = &x; break; } else if (!x.who && !x.Busy() && !f) f = &x;
+    if (!f) return;
+    if (f->who != who || f->car != car) { f->who = nullptr; f->car = car; f->sat = {}; f->second = nullptr; f->pillion = {}; f->leap = {}; f->on = false; f->acc[0] = f->acc[1] = 0.f; f->vel[0] = 1e9f; }
+    f->fresh = true;
+    uint8_t* ws = *(uint8_t**)(chassis + 0x3E8); if (*(uint8_t**)(car + 0x1648) != chassis || !ws) { f->on = false; f->who = who; return; }
+    float m[16]; memcpy(m, car + 0x208, 64);
+    const bool seated = FoeSeated(who, m);
+    if (seated) {
+        const float* v = (const float*)(*(uint8_t**)(chassis + 8) + 0xE0);
+        if (f->vel[0] > 1e8f) memcpy(f->vel, v, 12);
+        const float a[3] = { (v[0] - f->vel[0]) / dt, (v[1] - f->vel[1]) / dt, (v[2] - f->vel[2]) / dt }, k = 1.f - expf(-15.f * dt);
+        memcpy(f->vel, v, 12);
+        f->acc[0] += (Clamp(-Dot(a, m + 8), -40.f, 40.f) - f->acc[0]) * k; f->acc[1] += (Clamp(Dot(a, m + 4), -60.f, 60.f) - f->acc[1]) * k;
+        rider::In in; in.speed = -Dot(v, m + 8); in.steer = Clamp(*(float*)(ws + 0x15C), -0.8f, 0.8f); in.turn = Clamp(*(float*)(chassis + 0x408), -1.f, 1.f);
+        in.gas = Clamp(*(float*)(chassis + 0x3F8), 0.f, 1.f); in.brake = Clamp(*(float*)(chassis + 0x3FC), 0.f, 1.f); in.roll = -asinf(Clamp(m[1], -1.f, 1.f));
+        in.accel = f->acc[0]; in.rise = f->acc[1]; in.air = !ws[0x74] && !ws[2 * 0x1C0 + 0x74]; in.up[0] = m[1]; in.up[1] = m[5]; in.up[2] = m[9]; in.spin = v[5]; in.first = true;      // first: he does not turn round when he goes back
+        for (int s = 0; s < 2; s++) {
+            const float x = s ? -0.36f : 0.36f, y = -0.05f, z = 0.05f; float w[3];
+            for (int i = 0; i < 3; i++) w[i] = m[12 + i] + x * m[i] + y * m[4 + i] + z * m[8 + i];
+            const float g = GroundY(w[0], w[1] + 1.f, w[2]) - w[1]; in.ground[s] = fabsf(g) < 1.f ? y + g * m[5] - 0.863f : -0.863f;
+        }
+        f->in = in;
+    }
+    f->on = seated; f->who = who;
+}
+static float SatStep(Sat& f) {                             // seconds since his last pose
+    LARGE_INTEGER now, freq; QueryPerformanceCounter(&now); QueryPerformanceFrequency(&freq);
+    const float dt = f.last.QuadPart ? fminf((float)((double)(now.QuadPart - f.last.QuadPart) / freq.QuadPart), 0.1f) : 0.f; f.last = now; return dt;
+}
+static float* FoeRead(uint8_t* who, uint8_t**& pose, rider::Q* q, rider::V* p) {          // several characters at once, maybe on several threads: nothing static
+    uint8_t* prod = *(uint8_t**)(*(uint8_t**)(who + 0x1C30) + 0x88); pose = prod ? *(uint8_t***)(prod + 0x38) : nullptr;
+    if (!pose || *(int*)(pose[0] + 0x30) != FOE_BONES) return nullptr;
+    ((void (*)(void*))A->SyncModel)(pose); ((void (*)(void*))A->SyncLocal)(pose);
+    float* local = (float*)pose[1];
+    for (int i = 0; i < rider::BONES; i++) { const int b = FoeBone(i); q[i].w = 1.f; if (b >= 0) { memcpy(&p[i], local + 12 * b, 12); memcpy(&q[i], local + 12 * b + 4, 16); } }
+    return local;
+}
+static bool FoeWrite(uint8_t** pose, float* local, const rider::Q* q, const rider::V* p, const rider::Out& o, float w) {
+    for (int i = 0; i < rider::BONES; i++) if (o.set[i] && !(dot(rider::V{ o.q[i].x, o.q[i].y, o.q[i].z }, rider::V{ o.q[i].x, o.q[i].y, o.q[i].z }) + o.q[i].w * o.q[i].w < 1.01f)) return false;       // not a number
+    for (int i = 0; i < rider::BONES; i++) if (o.set[i]) { const int b = FoeBone(i); if (b < 0) continue; const rider::Q r = rider::slerp(q[i], o.q[i], w); memcpy(local + 12 * b + 4, &r, 16); }
+    for (int i = 0; i < 2; i++) { const int s = rider::LEG[i].seat; const rider::V t = rider::mix(p[s], o.seat[i], w); memcpy(local + 12 * FoeBone(s), &t, 12); }
+    const rider::V h = rider::mix(p[rider::HIPS], o.hips, w); memcpy(local + 12 * rider::HIPS, &h, 12);
+    const rider::Q hq = rider::slerp(q[rider::HIPS], { 0, 0, 0, 1 }, w); memcpy(local + 12 * rider::HIPS + 4, &hq, 16);
+    uint32_t* flags = (uint32_t*)pose[5]; for (int i = 0; i < FOE_BONES; i++) flags[i] |= 2;
+    ((uint8_t*)pose)[0x38] = 0; ((void (*)(void*))A->SyncModel)(pose); return true;
+}
+static void FoeApply(uint8_t* who, Sat& f, const rider::In& now_, bool on) {
+    const float dt = SatStep(f);
+    if (f.weight <= 0.f) f.st = rider::State();
+    f.weight = Clamp(f.weight + (on ? dt / 0.4f : -dt / 0.2f), 0.f, 1.f); if (f.weight <= 0.f) return;
+    uint8_t** pose; rider::Q q[rider::BONES] = {}; rider::V p[rider::BONES] = {}; rider::Out o; float* local = FoeRead(who, pose, q, p); if (!local) return;
+    rider::In in = now_; in.dt = fmaxf(dt, 0.001f);
+    rider::Pose(in, f.st, q, p, o);
+    if (!FoeWrite(pose, local, q, p, o, rider::smooth(f.weight))) f.st = rider::State();
+}
+// the one behind the rider. The game's states for him are a car's: he hangs out of the window to the right or left, beside and behind the seat, and leaps from there. Here he stays
+// on the bike, whatever place the game gives him meanwhile, gets ready on that side and keeps ready for a while; when the game lets him leap, the push-off leads into its own movement
+static const uint32_t SITS = 0x504F9E25, HANGS_RIGHT = 0x18CF19BA, HANGS_LEFT = 0x77F1B08F, LEAPS = 0x6A75F24A;
+static const uint32_t LEAVES = 0x2ECC54F4, FLIES = 0x1A79D539;                    // or straight from the seat, no hanging out first (leap1, 2026-12-26): 0.3 s still in the seat, then in the air
+static uint8_t* PlayersVehicle();
+static bool g_nearLog;                                   // tests: which characters are on or beside a motorcycle, and where in its frame, once a second
+static uint32_t StateOf(uint8_t* ch, int i) {
+    uint8_t** rs = *(uint8_t***)(ch + 0x1B50); uint8_t** re = *(uint8_t***)(ch + 0x1B58); if (!rs || rs + 2 * i >= re || !rs[2 * i]) return 0;
+    const uint32_t* id = ((const uint32_t* (*)(uint8_t*, unsigned))A->StateByIndex)(ch, (unsigned)i); return (uintptr_t)id >= 0x10000 ? *id : 0;
+}
+static bool PillionApply(uint8_t* who, Foe& f, uint32_t state, bool there) {          // false: he is none any more
+    Sat& s = f.pillion; Leap& l = f.leap; const float dt = SatStep(s); const float* m = (const float*)(f.car + 0x208); const float* c = (const float*)(who + 0x1D8);
+    const bool hangs = state == HANGS_RIGHT || state == HANGS_LEFT;
+    if (s.weight <= 0.f) { s.st = rider::State(); l = {}; }
+    if (state == LEAVES && !l.goes && !l.air && s.weight > 0.f) {                             // up at once, on the side Max's car is on
+        l.goes = true; uint8_t* to = PlayersVehicle();
+        if (l.t <= 0.f && to) { const float* o = (const float*)(to + 0x208); const float a[3] = { o[12] - m[12], o[13] - m[13], o[14] - m[14] }; l.left = Dot(a, m) < 0.f; }
+        Say("motorcycle: enemy %p gets up from %p to the %s", who, f.car, l.left ? "left" : "right");
+    } else if (state == SITS || hangs) l.goes = false;
+    if ((state == LEAPS || state == FLIES) && !l.air && s.weight > 0.f) { l.air = true; Say("motorcycle: enemy %p leaps from %p to the %s, %.2f s ready", who, f.car, l.left ? "left" : "right", l.t); l.t = fmaxf(l.t, l.t > 0.5f * rider::JUMP_READY ? rider::JUMP_READY : 0.f); }
+    if (l.air) { if (l.t > 0.f) l.t = fminf(l.t + dt, rider::JUMP_T); }
+    else if (l.goes) l.t = fminf(l.t + 3.2f * dt, rider::JUMP_READY);
+    else {
+        l.want = hangs ? 2.5f : fmaxf(0.f, l.want - dt);
+        // The game sends him from one window to the other every two seconds while Max is behind (Pablo's test, 2026-12-27: he turned to and fro for minutes). He gets ready on the side Max's car is
+        // on, and stays on the side he is on while it is about in line
+        bool left = state == HANGS_LEFT;
+        if (hangs) { const uint8_t* to = PlayersVehicle(); float side = 0.f; if (to) { const float* o = (const float*)(to + 0x208); const float a[3] = { o[12] - m[12], o[13] - m[13], o[14] - m[14] }; side = Dot(a, m); } if (fabsf(side) > 1.5f) left = side < 0.f; else if (l.t > 0.f) left = l.left; }
+        if (hangs && l.t <= 0.f) { l.left = left; Say("motorcycle: enemy %p gets ready on the %s of %p", who, left ? "left" : "right", f.car); }
+        l.t = Clamp(l.t + (there && l.want > 0.f && (!hangs || left == l.left) ? 1.25f * dt : -dt), 0.f, rider::JUMP_READY);
+    }
+    s.weight = Clamp(s.weight + (l.air ? -dt / 0.35f : there ? dt / 0.4f : -dt / 0.2f), 0.f, 1.f); if (s.weight <= 0.f) return there && !l.air;
+    uint8_t** pose; rider::Q q[rider::BONES] = {}; rider::V p[rider::BONES] = {}; rider::Out o; float* local = FoeRead(who, pose, q, p); if (!local) return true;
+    rider::In in = f.in; in.dt = fmaxf(dt, 0.001f); in.pillion = true;
+    rider::Pose(in, s.st, q, p, o); o.hips = o.hips + rider::V{ 0, 0.863f, 0.422f };          // the bike's frame
+    if (l.t > 0.f) {
+        rider::Out j; rider::JumpPose(l.t, l.left, q, p, j); const float x = rider::smooth(l.t / 0.2f);
+        if (x < 1.f) { for (int i = 0; i < rider::BONES; i++) if (j.set[i] && o.set[i]) j.q[i] = rider::slerp(o.q[i], j.q[i], x); j.hips = rider::mix(o.hips, j.hips, x); for (int i = 0; i < 2; i++) j.seat[i] = rider::mix(o.seat[i], j.seat[i], x); }
+        o = j;
+    }
+    auto in3 = [&](const float* a) { return rider::V{ Dot(a, m), Dot(a, m + 4), Dot(a, m + 8) }; }; const float d[3] = { c[12] - m[12], c[13] - m[13], c[14] - m[14] };
+    rider::MountTo(o, rider::frame(in3(c), in3(c + 4), in3(c + 8)), in3(d));                  // into the frame of where the game has him
+    if (!FoeWrite(pose, local, q, p, o, rider::smooth(s.weight))) s.st = rider::State();
+    return true;
+}
 // where the game wants its first person camera: out = offset x the object under the seat; ours = offset x his eyes
 // GetPlayerVehicleFirstPersonTransform (character, offset, out)
 typedef bool (*FirstPerson_t)(uint8_t*, const float*, float*);
@@ -693,10 +817,45 @@ static void h_AnimEvent(uint8_t* am, const void* ev, const void* data) {
     if (g_max && am == g_max + 0x1B20) __try { BagKeep("event"); } __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 
+#if !MOTO_LAB
+struct Seen { uint8_t* volatile car; uint8_t* chassis; int is; float age; bool known, parked; Mat4 at; bool enemys, foe; uint8_t* place; };        // place: the interaction that puts somebody behind the rider (foe_mount.h); is: 0 not looked at yet, 1 a motorcycle; at: where it is parked; foe: enemies get off or on it (foe_mount.h)
+static Seen g_seen[96];
+static Seen* Of(uint8_t* car); static bool (*g_enemys)(uint8_t* car);      // g_enemys: set by the host: does an enemy drive it now
+static void PlaceAt(uint8_t* who, const uint8_t* car, float x, float z, float yaw, float k);
+#include "foe_mount.h"
+#endif
 static void (*g_before)(float), (*g_after)();              // the test plugin's recorder
+static void FoePoses(uint8_t* ch) {
+#if !MOTO_LAB
+    FoeBoards(ch);
+    for (auto& f : g_foes) { if (f.who == ch) f.drawn = GetTickCount64(); for (int k = 0; k < 2; k++) if (f.mv[k].on && FoeMovePose(ch, f, k)) return; }
+#endif
+    for (auto& f : g_foes) if (f.who == ch) { FoeApply(ch, f.sat, f.in, f.on); return; }
+    for (auto& f : g_foes) {
+        if (!f.who || !f.car) continue;
+        const float* m = (const float*)(f.car + 0x208); const float* c = (const float*)(ch + 0x1D8); const float d[3] = { c[12] - m[12], c[13] - m[13], c[14] - m[14] };
+        if (f.second != ch && Dot(d, d) > 9.f) continue;
+        const bool sits = f.on && FoeSeated(ch, m);                                                       // the game puts the second one where the first one sits
+        if (sits && f.second != ch && (!f.second || f.pillion.weight <= 0.f)) { f.pillion = {}; f.leap = {}; f.second = ch; Say("motorcycle: enemy %p behind the rider of %p", ch, f.car); }
+        if (f.second != ch) continue;
+        const uint32_t state = StateOf(ch, 0);
+        if (g_nearLog) { static uint8_t* w[8]; static uint32_t was[8]; const int k = (int)(&f - g_foes); if (w[k] != ch || was[k] != state) { w[k] = ch; was[k] = state; Say("pillion: %p in %08X at %.2f %.2f %.2f, facing %.2f, t %.2f", ch, state, Dot(d, m), Dot(d, m + 4), Dot(d, m + 8), Dot(c + 8, m + 8), f.leap.t); } }
+        if (!PillionApply(ch, f, state, f.on && Dot(d, d) < 9.f && (sits || state == SITS || state == HANGS_RIGHT || state == HANGS_LEFT || state == LEAVES))) { f.second = nullptr; Say("motorcycle: enemy %p no longer behind the rider of %p", ch, f.car); }
+        return;
+    }
+}
+#if MOTO_LAB
+static void NearLog(uint8_t*) {}
+#else
+static void NearLog(uint8_t* ch);
+#endif
 static void h_CharUpdateIK(uint8_t* ch, float dt) {
     o_CharUpdateIK(ch, dt);
-    if (ch != g_max) return;
+    if (ch != g_max) {
+        if (g_nearLog) NearLog(ch);
+        __try { FoePoses(ch); } __except (EXCEPTION_EXECUTE_HANDLER) { if (Fault("enemy rider's pose")) g_driver = nullptr; }
+        return;
+    }
     __try { BagKeep("frame"); } __except (EXCEPTION_EXECUTE_HANDLER) {}
     if (g_before) g_before(dt);
     if (g_ridePose) __try { RiderApply(); } __except (EXCEPTION_EXECUTE_HANDLER) { if (Fault("rider pose")) g_ridePose = false; }
@@ -781,6 +940,7 @@ static void FallCheck(float dt) {
 typedef bool (*AddEntry_t)(uint8_t*, uint8_t*);
 static AddEntry_t o_AddEntry;
 static volatile bool g_noEntry;
+static uint8_t* g_proxyOf;                               // whose it was when it was seen
 static uint8_t* g_maxProxy;                              // Max's CInteractionUserProxy (+8 = the character; valid entries +0x240 .. +0x248)
 // is this entry one of the tracked car's? CVehicle +0x438 = its interaction contexts, a std::map (node: left, parent, right, key +0x18, context +0x20, nil +0x29)
 static bool InTree(uint8_t* n, uint8_t* ctx, int depth) {
@@ -795,7 +955,7 @@ static bool OurEntry(uint8_t* entry) {
 static bool h_AddEntry(uint8_t* proxy, uint8_t* entry) {
     __try {
         if (*(uint8_t**)(proxy + 8) == g_max) {
-            g_maxProxy = proxy;
+            g_maxProxy = proxy; g_proxyOf = g_max;
             if (g_noEntry && g_car && OurEntry(entry)) {
                 static DWORD said;
                 if (GetTickCount() - said > 5000) { said = GetTickCount(); Say("stand: getting on refused, it lies"); }
@@ -807,14 +967,14 @@ static bool h_AddEntry(uint8_t* proxy, uint8_t* entry) {
 }
 // has he a way in at hand, and is one of them the bike's? (another car next to it)
 static bool AnotherCars() {
-    if (!g_maxProxy) return false;
+    if (!g_maxProxy || g_proxyOf != g_max) return false;
     uint8_t** b = *(uint8_t***)(g_maxProxy + 0x240); uint8_t** e = *(uint8_t***)(g_maxProxy + 0x248); int all = 0, ours = 0;
     for (; b && b < e && all < 64; b++) { all++; if (OurEntry(*b)) ours++; }
     if (all && !ours) Say("mount: %d ways in at hand, none of them the bike's", all);
     return all && !ours;
 }
 static void DropEntries() {                              // those found while it still stood
-    if (!g_maxProxy) return;
+    if (!g_maxProxy || g_proxyOf != g_max) return;
     for (int n = 0; n < 8; n++) {
         uint8_t** b = *(uint8_t***)(g_maxProxy + 0x240); uint8_t** e = *(uint8_t***)(g_maxProxy + 0x248);
         uint8_t* ours = nullptr;
@@ -825,6 +985,18 @@ static void DropEntries() {                              // those found while it
     }
 }
 
+// Pablo's test of 2026-12-27: after a fast travel no prompt came any more (fuel, his car, a fuel can) until he started again, and no log says why. So the log notes what the game keeps about
+// Max's prompts whenever it changes: +0x10 the graph he is in (a seat, a way in), +0x240 .. +0x248 the prompts at hand, +0x280 his state in it, +0x284 the game is choosing one
+static void Prompts() {
+    static uint32_t had = ~0u; static ULONGLONG at, since; static int lines; const ULONGLONG now = GetTickCount64();
+    if (!g_maxProxy || g_proxyOf != g_max || now - at < 500 || lines >= 600) return;
+    at = now; if (*(uint8_t**)(g_maxProxy + 8) != g_max) return;
+    const int n = (int)((*(uint8_t**)(g_maxProxy + 0x248) - *(uint8_t**)(g_maxProxy + 0x240)) / 8); const bool in = *(void**)(g_maxProxy + 0x10) != nullptr, sits = PlayersVehicle() != nullptr;
+    const uint32_t is = (uint32_t)((in ? 1 : 0) | (sits ? 2 : 0) | (n > 0 ? 4 : 0) | (g_maxProxy[0x284] ? 8 : 0)) | (*(uint32_t*)(g_maxProxy + 0x280) & 0xFF) << 8;
+    if (is == had) { if (since && in && !sits && now - since > 20000) { since = 0; lines++; Say("prompts: Max on foot and still in a graph after 20 s: no prompt can come (body %08X)", StateOf(g_max, 0)); } return; }
+    had = is; since = now; lines++;
+    Say("prompts: %s, %s, %d at hand, state %u%s, body %08X", sits ? "in a car" : "on foot", in ? "in a graph" : "free", n, *(uint32_t*)(g_maxProxy + 0x280), g_maxProxy[0x284] ? ", choosing" : "", StateOf(g_max, 0));
+}
 static void Stand(float dt) {
     static float keep[3], slow, tip, back[2], stay, low, up0, lean0;
     static bool lifted;                                  // it comes up with his movement (mount_pose.h, LIFT_*)
@@ -838,6 +1010,9 @@ static void Stand(float dt) {
     __try {
         uint8_t* ch = *(uint8_t**)(g_car + 0x1648);
         if (ch != g_trackedChassis) return;
+#if !MOTO_LAB
+        if (Seen* s = Of(g_car)) if (s->foe) { of = nullptr; return; }                    // enemies get off or on it: foe_mount.h holds it
+#endif
         if (of != g_car) { of = g_car; g_parked = g_stands; rode = set = false; slow = tip = 0.f; }      // a new one stands, one left lying lies (Pick)
         uint32_t s0 = StateId(0);
         bool riding = StateId(1) == 0x57984508;
@@ -919,9 +1094,9 @@ static void h_WheelFx(uint8_t* fx, uint8_t* par, float dt, uint8_t* a, uint8_t* 
     } __except (EXCEPTION_EXECUTE_HANDLER) { g_dust = -1.f; }
 }
 
-// Max at x (right), z (back) of the bike, turned yaw to the right of its heading; k 0 = at the seat's height, 1 = on the ground
-static void PlaceMax(float x, float z, float yaw, float k) {
-    float m[16]; memcpy(m, g_car + 0x208, 64);
+// someone (Max: PlaceMax) at x (right), z (back) of the bike, turned yaw to the right of its heading; k 0 = at the seat's height, 1 = on the ground
+static void PlaceAt(uint8_t* who, const uint8_t* car, float x, float z, float yaw, float k) {
+    float m[16]; memcpy(m, car + 0x208, 64);
     float l = sqrtf(m[8] * m[8] + m[10] * m[10]); if (l < 0.3f) return;
     const float bx = m[8] / l, bz = m[10] / l;                                   // back, along the ground; right = (bz, -bx)
     Mat4 p = {}; p.m[5] = p.m[15] = 1.f;
@@ -931,8 +1106,9 @@ static void PlaceMax(float x, float z, float yaw, float k) {
     const float cs = cosf(yaw), sn = sinf(yaw);
     p.m[0] = bz * cs + bx * sn; p.m[2] = -bx * cs + bz * sn;                     // right' = right cos + back sin
     p.m[8] = bx * cs - bz * sn; p.m[10] = bz * cs + bx * sn;                     // back' = back cos - right sin
-    ((void (*)(uint8_t*, const float*))A->CharSetTransform)(g_max + 8, p.m);             // CCharacter::SetTransform
+    ((void (*)(uint8_t*, const float*))A->CharSetTransform)(who + 8, p.m);               // CCharacter::SetTransform
 }
+static void PlaceMax(float x, float z, float yaw, float k) { PlaceAt(g_max, g_car, x, z, yaw, k); }
 
 // getting off: the game takes him to the right, the body gets off on the left, on the stand's side; he is put where the body is
 static void MountRoot() {
@@ -974,6 +1150,9 @@ static void InstallHooks() {
     Hook("SetReverseInput", A->SetReverse, h_SetReverse, &o_SetReverse);
     Hook("DoSyncRagdollState", A->DoSyncRagdoll, h_DoSync, &o_DoSync);
     Hook("UpdateIK", A->UpdateIK, h_CharUpdateIK, &o_CharUpdateIK);
+#if !MOTO_LAB
+    if (const uintptr_t at = DO_INTERACTION[A - BUILDS]; *(const uint64_t*)at == 0x6C894808245C8948ULL) Hook("DoInteraction", at, h_DoInteraction, &o_DoInteraction);
+#endif
     Hook("CAnimatedModel::HandleEvent", A->AnimEvent, h_AnimEvent, &o_AnimEvent);
     Hook("GetPlayerVehicleFirstPersonTransform", A->FirstPerson, h_FirstPerson, &o_FirstPerson);
     Hook("PushPostEffects", A->PushPost, h_PushPost, &o_PushPost);
@@ -983,8 +1162,6 @@ static void InstallHooks() {
 
 #if !MOTO_LAB
 // ---- which vehicle is the motorcycle: the host tells of every vehicle's chassis made and destroyed; one with the bike's fork joint is a motorcycle
-struct Seen { uint8_t* volatile car; uint8_t* chassis; int is; float age; bool known, parked; Mat4 at; };        // is: 0 not looked at yet, 1 a motorcycle; at: where it is parked
-static Seen g_seen[96];
 static volatile LONG g_seenLock;
 static void Lock() { while (InterlockedExchange(&g_seenLock, 1)) YieldProcessor(); }
 static void Unlock() { InterlockedExchange(&g_seenLock, 0); }
@@ -1035,6 +1212,12 @@ static void Pick(float dt) {
             if (is != 1) continue;
             Say("motorcycle: here (%p)", car);
         }
+        if (car != in && g_enemys && g_enemys(car)) {             // ridden by an enemy: neither held on its stand nor balanced here; once he is off, it falls
+            if (!s.enemys) { s.enemys = true; Say("motorcycle: %p has an enemy on it", car); }
+            s.known = true; s.parked = false; continue;
+        }
+        if (s.enemys) { s.enemys = false; Say("motorcycle: %p lost its rider", car); }
+        if (s.foe) { s.known = true; continue; }
         __try {
             const float* m = (const float*)(car + 0x208); const float x = m[12] - g_playerPos[0], y = m[13] - g_playerPos[1], z = m[14] - g_playerPos[2];
             float d = x * x + y * y + z * z; if (car == in) d = -2.f; else if (!s.known) { d = -1.f; if ((s.age += 0.25f) > 6.f) s.known = true; } else if (car == g_car) d *= 0.25f;
@@ -1048,8 +1231,36 @@ static void Pick(float dt) {
     if (best) Say("motorcycle: at hand %p, %s", best, !g_known ? "new" : g_stands ? "on its stand" : "not on its stand");
 }
 
+static void NearLog(uint8_t* ch) {
+    static struct { uint8_t* ch; ULONGLONG at; } was[8]; const ULONGLONG now = GetTickCount64();
+    __try {
+        for (auto& s : g_seen) if (s.is == 1 && s.car) {
+            const float* m = (const float*)(s.car + 0x208); const float* q = (const float*)(ch + 0x1D8); const float d[3] = { q[12] - m[12], q[13] - m[13], q[14] - m[14] };
+            if (Dot(d, d) > 6.f) continue;
+            int k = 0; for (; k < 7 && was[k].ch && was[k].ch != ch; k++) {}
+            if (was[k].ch == ch && now - was[k].at < 1000) return;
+            was[k].ch = ch; was[k].at = now; uint8_t* prod = *(uint8_t**)(*(uint8_t**)(ch + 0x1C30) + 0x88);
+            uint8_t** rs = *(uint8_t***)(ch + 0x1B50); uint8_t** re = *(uint8_t***)(ch + 0x1B58); uint32_t st[2] = {};       // as RuleSystem / StateId, his
+            for (int i = 0; i < 2; i++) if (rs && rs + 2 * i < re && rs[2 * i]) { const uint32_t* id = ((const uint32_t* (*)(uint8_t*, unsigned))A->StateByIndex)(ch, (unsigned)i); if ((uintptr_t)id >= 0x10000) st[i] = *id; }
+            Say("near: %p in %08X %08X at %.2f %.2f %.2f of %p, facing %.2f, upright %.2f, flags %02X, %d bones%s", ch, st[0], st[1], Dot(d, m), Dot(d, m + 4), Dot(d, m + 8), s.car, Dot(q + 8, m + 8), Dot(q + 4, m + 4), ch[0x430], prod ? *(int*)((*(uint8_t***)(prod + 0x38))[0] + 0x30) : -1, g_driver && g_driver(s.car) == ch ? ", the driver" : "");
+            return;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+// the enemies on motorcycles, once a frame; one who is gone gives his place back when his pose has faded
+static void Foes(float dt) {
+    if (!g_driver) return;
+    for (auto& f : g_foes) f.fresh = false;
+    for (auto& s : g_seen) if (s.is == 1 && s.enemys && s.car && s.car != g_car) __try { FoeInput(s.car, s.chassis, dt); } __except (EXCEPTION_EXECUTE_HANDLER) { if (Fault("enemy rider")) g_driver = nullptr; }
+    __try { FoeMoves(dt); } __except (EXCEPTION_EXECUTE_HANDLER) { for (auto& f : g_foes) { if (Seen* s = Of(f.car)) s->foe = false; f = {}; } if (Fault("enemies getting off or on")) g_driver = nullptr; }
+    static bool was[8];
+    for (int i = 0; i < 8; i++) {
+        Foe& f = g_foes[i]; if (f.fresh) f.gone = 0.f; else { f.on = false; if (((f.gone += dt) > 1.f || (f.sat.weight <= 0.f && f.pillion.weight <= 0.f)) && !f.Busy()) f.who = nullptr; }
+        if (f.on != was[i]) { was[i] = f.on; if (f.car) Say("motorcycle: enemy %p %s %p", f.who, f.on ? "in the saddle of" : "off", f.car); }
+    }
+}
 static void Tick(float dt) {
-    Pick(dt); Hold(); FirstPersonTime(dt); Throwing(dt); FallCheck(dt); Ride(dt); Stand(dt); MountRoot(); RiderInput(dt);
+    Foes(dt); Pick(dt); Hold(); FirstPersonTime(dt); Throwing(dt); FallCheck(dt); Ride(dt); Stand(dt); __try { Prompts(); } __except (EXCEPTION_EXECUTE_HANDLER) { g_maxProxy = nullptr; } MountRoot(); RiderInput(dt);
 }
 typedef void (*UpdateController_t)(void*, float);
 static UpdateController_t o_UpdateController;
@@ -1071,5 +1282,7 @@ static void Init(void (*say)(const char*, ...), uint32_t (*hash)(const char*)) {
     Hook("UpdateController", A->UpdateController, h_UpdateController, &o_UpdateController);
     Say("motorcycle: %d of %d hooks in place (%s)", g_hooksOk, g_hooksWanted, A->name);
 }
+#else
+static uint8_t* PlayersVehicle() { return nullptr; }                 // the test tool has its own
 #endif
 }

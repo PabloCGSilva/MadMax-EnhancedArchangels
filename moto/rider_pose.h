@@ -76,6 +76,7 @@ struct In {
     bool away = false;                             // the game is putting it away
     bool inhand = false;                           // the game has it in the hand
     int holster = 153;                             // the bone it hangs on, on the right thigh (sm_RightLegGunHolster_v2)
+    bool pillion = false;                          // the one behind him: further back on the seat, feet up beside the seat, hands on the tail behind him
     const Q* model = nullptr;                      // the game's pose in model space: aiming, the right arm and the head are its
 };
 struct State {
@@ -145,13 +146,14 @@ inline void Pose(const In& in, State& s, const Q* local, const V* pos, Out& o) {
     to(s.steer, in.steer, 25, dt);
     int inner = in.turn > 0 ? 0 : 1;
     float want[2] = {};
-    bool still = av < (s.foot[0] + s.foot[1] > 0.5f ? 1.6f : 0.9f), slow = v > 0 && v < (s.skim > 0.3f ? 6.5f : 5.5f) && fabsf(in.turn) > 0.35f;
-    bool back = (v < (s.walk > 0.3f ? -0.08f : -0.25f) || (in.back > 0.1f && v < 0.3f)) && v > -6.f && !in.air;
+    bool still = av < (s.foot[0] + s.foot[1] > 0.5f ? 1.6f : 0.9f), slow = !in.pillion && v > 0 && v < (s.skim > 0.3f ? 6.5f : 5.5f) && fabsf(in.turn) > 0.35f;
+    bool back = !in.pillion && (v < (s.walk > 0.3f ? -0.08f : -0.25f) || (in.back > 0.1f && v < 0.3f)) && v > -6.f && !in.air;
     if (!in.air) {
         if (back || s.going) want[0] = want[1] = 1;                             // both feet walk it back, and finish the step
         else if (still) { int f = fabsf(in.roll) > 0.07f ? (in.roll > 0 ? 0 : 1) : fabsf(in.turn) > 0.35f ? inner : s.last; want[f] = 1; }
         else if (slow) want[inner] = 1;                                         // the inner foot out, over the ground
     }
+    if (in.pillion) want[0] = want[1] = 0;
     s.hold += dt;
     if ((want[0] != s.want[0] || want[1] != s.want[1]) && (s.hold > 0.35f || in.air)) { s.want[0] = want[0]; s.want[1] = want[1]; s.hold = 0; }
     for (int f = 0; f < 2; f++) {
@@ -252,10 +254,11 @@ inline void Pose(const In& in, State& s, const Q* local, const V* pos, Out& o) {
     Q gl[BONES]; V gp[BONES];                                                    // model space of what is set here
     auto set = [&](int b, Q model, Q parent) { o.q[b] = normq(conj(parent) * model); o.set[b] = true; gl[b] = model; };
     // ---- pelvis and spine: pitch > 0 = back
-    const float bar = clampf(s.steer, -1.f, 1.f), L = s.lean + (0.22f - s.lean) * 0.85f * down + (0.42f * bar * bar + 0.10f * fabsf(bar)) * (1 - 0.5f * fabsf(s.behind)) + (0.11f + 0.10f * fmaxf(0.f, bar * s.behind)) * fabsf(s.behind) + 0.07f * heave + 0.04f * plant, sit = 1 - s.stand;   // a turned bar pulls the outer shoulder after it
+    const float bar = in.pillion ? 0.f : clampf(s.steer, -1.f, 1.f), L = (in.pillion ? 0.30f * s.lean - 0.09f : s.lean) + (0.22f - s.lean) * 0.85f * down + (0.42f * bar * bar + 0.10f * fabsf(bar)) * (1 - 0.5f * fabsf(s.behind)) + (0.11f + 0.10f * fmaxf(0.f, bar * s.behind)) * fabsf(s.behind) + 0.07f * heave + 0.04f * plant, sit = 1 - s.stand;   // a turned bar pulls the outer shoulder after it
     V hips{ -0.035f * s.side / 0.2f + 0.02f * (s.foot[0] - s.foot[1]) * sit, 0.082f + 0.13f * s.stand + s.bob - 0.016f * plant + 0.008f * heave, 0.022f * heave - 0.045f - 0.05f * fabsf(bar) - (0.045f + 0.14f * fabsf(bar)) * fabsf(s.behind) - 0.075f * s.shift - 0.03f * s.stand };
     hips.x = clampf(hips.x + 0.07f * s.side, -0.06f, 0.06f);
     hips.x += 0.030f * push;
+    if (in.pillion) hips = hips + V{ 0, 0.050f - 0.12f * s.stand, 0.310f };
     o.hips = hips;
     const float planted = smooth(s.rest[0]) - smooth(s.rest[1]);                  // the hand on the seat: right > 0
     const V X{ 1, 0, 0 }, Y{ 0, 1, 0 }, Z{ 0, 0, 1 };
@@ -299,10 +302,11 @@ inline void Pose(const In& in, State& s, const Q* local, const V* pos, Out& o) {
         V down = norm(mix(V{ 0, -1, 0 }, U * -1.f, f));
         V fwd = norm(V{ sinf(yaw), 0, -cosf(yaw) } - down * dot(V{ sinf(yaw), 0, -cosf(yaw) }, down));
         V toe = fwd * cosf(pt) + down * sinf(pt), fy = down * cosf(pt) - fwd * sinf(pt), fz = toe * -1.f, fx = cross(fy, fz);
-        V peg = V{ m * 0.225f, 0.281f, 0.180f } - O;
+        V peg = (in.pillion ? V{ m * 0.215f, 0.400f, 0.500f } : V{ m * 0.225f, 0.281f, 0.180f }) - O;
         V onpeg = peg - fy * 0.112f + fz * 0.085f, ankle = mix(onpeg, gnd + U * 0.112f, f);
         ankle = ankle + V{ m * 0.10f, 0.05f, 0 } * (4 * f * (1 - f));              // round the peg on its way
         V pole{ m * (0.24f + 0.45f * s.skim * f + 0.10f * f), 0.30f, -1.f };
+        if (in.pillion) pole = V{ m * 0.75f, 0.35f, -1.f };                       // his knees beside the rider
         V kn = Bend(hip, ankle, 0.4775f, 0.4190f, pole);
         V du = norm(kn - hip), dl = norm(ankle - kn), n = cross(du, dl);
         if (len(n) < 0.05f) n = cross(du, pole) * -1.f;
@@ -332,6 +336,7 @@ inline void Pose(const In& in, State& s, const Q* local, const V* pos, Out& o) {
         const float rest = smooth(s.rest[i]);
         if (m * s.behind > 0) clav = axis(Y, m * 0.34f * fabsf(s.behind) * (1 - rest)) * clav;        // the shoulder he looks over goes back with the chest: until the hand has let go its arm needs the reach
         else if (s.behind != 0) clav = axis(Y, -m * (0.52f + 0.6f * fabsf(bar)) * fabsf(s.behind)) * clav;                   // the other one goes forward with its hand on the grip
+        if (in.pillion) clav = axis(Y, -m * 0.30f) * (axis(Z, -m * 0.42f) * clav);      // the shoulders down and back, to the hands
         const float turn = fminf(1.f, fabsf(bar) / 0.5f);
         clav = axis(Y, -m * mix(REST[2], REST[3], turn) * rest) * (axis(Z, -m * mix(REST[0], REST[1], turn) * rest) * clav);                              // the shoulder goes down with the hand it leans on
         { V a0 = gp[SPINE2] + rot(gl[SPINE2], pos[cl]); gl[cl] = clav; gp[cl] = a0; }
@@ -346,6 +351,10 @@ inline void Pose(const In& in, State& s, const Q* local, const V* pos, Out& o) {
         V wrist = grip - hx * 0.036f - hy * 0.070f;
         V pole{ m * (0.75f + 0.25f * s.stand), -0.55f + 0.35f * s.stand, 0.55f };
         Q qh = i ? frame(hx * -1.f, hy * -1.f, hz * -1.f) : frame(hx, hy, hz);
+        if (in.pillion) {                                                        // Pablo: he holds on to the bike, not to the rider: the palms on the tail behind him, the fingers over its edge
+            hy = norm(V{ m * 0.12f, -0.26f, 0.95f }); { const V pd{ -m * 0.20f, -1, 0 }; hx = norm(pd - hy * dot(pd, hy)); } hz = cross(hx, hy); if (i) hz = hz * -1.f;
+            qh = i ? frame(hx * -1.f, hy * -1.f, hz * -1.f) : frame(hx, hy, hz); wrist = V{ m * 0.072f, 0.955f, 0.825f } - O; pole = V{ m * 0.7f, 0.1f, 0.8f };
+        }
         if (rest > 0) {                                                          // the palm on the seat's end behind him, the fingers back and outwards; round the hip on its way
             V py = norm(V{ m * REST[9], REST[8], 0.90f }), px = norm(V{ -m * REST[11], -1, 0 }); px = norm(px - py * dot(px, py));
             V pz = cross(px, py); if (i) pz = pz * -1.f;
@@ -389,6 +398,7 @@ inline void Pose(const In& in, State& s, const Q* local, const V* pos, Out& o) {
             const int n = k - A.finger0; Q f = rest > 0 ? slerp(FINGERS[i][n], FINGERS_OPEN[n], smooth(s.rest[i] / 0.35f)) : FINGERS[i][n];
             if (rest > 0) { f.z *= mix(1.f, REST[12], rest); f = normq(f); }      // flat on the seat
             if (!i && s.reach > 0) f = slerp(slerp(f, FINGERS_OPEN[n], smooth(s.reach / 0.35f)), FINGERS_GUN[n], smooth(0.35f * clampf((s.reach - 0.6f) / 0.4f, 0.f, 1.f) + 0.65f * s.grab));
+            if (in.pillion) f = slerp(f, FINGERS_OPEN[n], 0.65f);
             o.q[k] = f; o.set[k] = true;
         }
         if (!i && gun > 0) {

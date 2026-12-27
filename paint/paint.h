@@ -269,11 +269,13 @@ static int ByPlace(uint8_t* v) {
     Say("paint: at %.0f %.0f, region %08X, territory %08X, %.1f h -> %s", m[12], m[14], region, where, hour, NAMES[c]); return c;
 }
 
+static int (*g_enemys)(const char* family);              // from the host: the paint drawn for a convoy's leader that has just appeared (convoy/road.h), 0 = none
 static int Mine(const char* family) { for (const Choice& c : g_choices) if (!c.enemy && !strcmp(c.family, family)) return c.colour; return 0; }
 static void Show(Truck& t, int colour, const char* why) {
     const char* called = NAMES[colour]; for (const Choice& c : g_choices) if (!c.enemy && !strcmp(c.family, t.family)) called = c.names[colour];
     const int n = Put(t.v, colour); t.colour = colour; Say("paint: %s %p %s (%s), %d parts changed", t.family, t.v, called, why, n);
 }
+static void ShowEnemys(Truck& t, const char* why) { const int drawn = g_enemys ? g_enemys(t.family) : 0; Show(t, drawn ? drawn : ByPlace(t.v), drawn ? "drawn with its convoy" : why); }
 static void Gone(void* chassis) { GoneTruck(chassis); for (Enemy& e : g_enemies) if (e.v && e.chassis == chassis) Forget(e); }
 
 // The collection's car: nobody drives it when it appears, and it has the car's tag (tags u32* +0x10, count +0x18: archangels.cpp, GetRaceTrophyId). The three Spotters share a body
@@ -335,9 +337,10 @@ static void Frame() {                                    // once a frame, game t
             if (!t.since) {
                 Family(t.v, t.family); t.since = now; t.chassis = chassis; t.ai = ((bool (*)(void*))A->IsAI)(t.v);
                 if (!t.family[0]) continue;              // a container without colours
-                const int mine = t.ai ? 0 : Mine(t.family); Show(t, mine ? mine : ByPlace(t.v), mine ? "the player's" : "the place's");
+                if (t.ai) { ShowEnemys(t, "the place's"); continue; }
+                const int mine = Mine(t.family); Show(t, mine ? mine : ByPlace(t.v), mine ? "the player's" : "the place's");
             } else if (t.family[0] && !t.ai && now - t.since < 3000 && ((bool (*)(void*))A->IsAI)(t.v)) {      // its driver came after it
-                t.ai = true; Show(t, ByPlace(t.v), "the place's, an enemy's");
+                t.ai = true; ShowEnemys(t, "the place's, an enemy's");
             }
         } __except (EXCEPTION_EXECUTE_HANDLER) { static int n; Say("paint: fault"); Forget(t); if (++n > 5) A = nullptr; }
         if (!A) return;

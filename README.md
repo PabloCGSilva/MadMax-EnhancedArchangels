@@ -9,6 +9,9 @@ cars for your vehicle collection, and the War Rig with its tanker.
 
 **This is a beta.** Back up your saves before trying it.
 
+**Plugin 0.9.5-beta1** (2026-12-27) comes with [Enhanced Convoys + World Repop v0.9.6-beta1](https://github.com/PabloCGSilva/MadMax-ConvoyRespawn/releases):
+it leads convoys with the garage's trucks and puts enemies on motorcycles. The garage itself is the same as in 0.9.4-beta4.
+
 ## What's new in 0.9.4-beta4
 
 **Two packages again: GOG and Steam.** Download the one for your version of the game; they don't mix.

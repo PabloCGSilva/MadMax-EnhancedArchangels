@@ -37,6 +37,10 @@
 // (hooks two XVM functions and switches on the GUI VM's print flag). Release
 // builds ship with 0.
 #define EA_DEV 0
+// EA_ROADTEST 1: [Road] Test=1, 2 in the ini makes every road encounter Rustlung / Skullbox with escorts (convoy/road.h)
+#ifndef EA_ROADTEST
+#define EA_ROADTEST 0
+#endif
 // EA_MINEDIAG 1: the Big Chief Chariot's mine layer (Stank Gum's) crashed the game once the car was driven (chariot1/2,
 // 2026-12-15: CDestructibleObjectKeyframed::UpdatePreSim -> ApplyHardKeyFrame on a NULL part). Logs every destructible part load
 // of the Chariot's mine (model instance, physics part) and skips the keyframe update of a destructible whose part is missing
@@ -63,7 +67,7 @@
 #define EA_STEAMDIAG 0
 // EA_RIGLOG 1: telemetry of the six-wheel trucks (wheels, axles, drawn parts, crane hook, blade contacts); with 0 its hooks stay out.
 #define EA_RIGLOG 0
-#define EA_VERSION "0.9.4-beta4"
+#define EA_VERSION "0.9.5-beta1"
 
 // ---------------------------------------------------------------- logging --
 static char g_logPath[MAX_PATH] = "EnhancedArchangels.log";
@@ -151,11 +155,15 @@ static GameSignature g_sigs[] = {
     { "CPhysicsVehicleChassis::CPhysicsVehicleChassis", "4C 8B DC 57 48 83 EC 70 48 C7 44 24 30 FE FF FF FF 49 89 5B 10 49 89 73 18", false, 0, 0, false },
     { "CPhysicsVehicleChassis::SetNbWheels", "40 56 57 41 54 48 83 EC 40 48 C7 44 24 30 FE FF FF FF 48 89 5C 24 68 48 89 6C 24 70 0F B6 F2 48 8B F9 0F B6 81 81 04 00 00", false, 0, 0, false },
     { "CPhysicsVehicleChassis::SetNbAxles", "40 56 57 41 54 48 83 EC 40 48 C7 44 24 30 FE FF FF FF 48 89 5C 24 68 48 89 6C 24 70 0F B6 F2 48 8B F9 0F B6 81 82 04 00 00", false, 0, 0, false },
+    // our trucks on the road (convoy/road.h); both forms fit GOG and Steam
+    { "...::ResolveEntitiesCompositionCritical", "48 89 5C 24 10 48 89 74 24 18 57 48 83 EC 20 48 8B 49 68", false, 0, 0, false },
+    { "...::ResolveEntityMappingCritical", "4D ?? ?? 4C 8D 41 70 E9", false, 0, 0, false },
+    { "CSpawnedEntityHandler::ApplyExportedEntityDependencies", "4C 89 44 24 18 55 41 56 48 83 EC 58 48 8B 81 A8 01 00 00", false, 0, 0, false },
 };
 enum { SIG_LOCRAW = 0, SIG_GUIFILL, SIG_GARAGESTATE, SIG_XVMPRINT, SIG_XVMRAISE, SIG_XVMEXCSTR, SIG_RACETROPHYID, SIG_UPDATECACHED,
        SIG_UPDATECACHED_STEAM, SIG_TROPHYLOAD, SIG_TROPHYLOAD_STEAM, SIG_TROPHYRESET, SIG_TROPHYRESET_STEAM, SIG_ENABLETROPHY,
        SIG_ENABLETROPHY_STEAM, SIG_DESTRLOADPART, SIG_CREATEINSTANCE, SIG_DPMLOADPART, SIG_KFPRESIM, SIG_PFXCREATE, SIG_HKACTIVATE, SIG_PFXRESOURCE, SIG_MODELRESOURCE, SIG_GETMODEL, SIG_ENTRYEVAL, SIG_CLEARPATHEVAL, SIG_SCRIPTCONDEVAL, SIG_ENTERGRAPH, SIG_ACTIVATECOMP,
-       SIG_ENTEREXIT, SIG_ENTERNODE, SIG_RULESETMOD, SIG_FADEOUT, SIG_WORLDFADEOUT, SIG_FADEIN, SIG_WORLDFADEIN, SIG_FADEEFFECT, SIG_TRAVERSALEVENTS, SIG_DOACT2, SIG_DOACT1, SIG_DOACTMOD3, SIG_DOACTMOD2, SIG_DOACTION, SIG_RELEASEBALL, SIG_SETPARTS, SIG_CHASSISCTOR, SIG_SETNBWHEELS, SIG_SETNBAXLES, SIG_COUNT };
+       SIG_ENTEREXIT, SIG_ENTERNODE, SIG_RULESETMOD, SIG_FADEOUT, SIG_WORLDFADEOUT, SIG_FADEIN, SIG_WORLDFADEIN, SIG_FADEEFFECT, SIG_TRAVERSALEVENTS, SIG_DOACT2, SIG_DOACT1, SIG_DOACTMOD3, SIG_DOACTMOD2, SIG_DOACTION, SIG_RELEASEBALL, SIG_SETPARTS, SIG_CHASSISCTOR, SIG_SETNBWHEELS, SIG_SETNBAXLES, SIG_ROADCARS, SIG_CARFILE, SIG_CARNEEDS, SIG_COUNT };
 // Diagnostic signatures: looked for only in the builds that use them.
 static bool IsDiagSig(int i) {
     switch (i) {
@@ -355,8 +363,12 @@ static uint32_t Jenkins(const char* str) {
 #include "perf.h"
 #include "moto/moto.h"
 #include "horn/horn.h"
+#ifndef TANKER_LOG
 #define TANKER_LOG 0                                     // (test builds)
+#endif
 #include "hitch/tanker.h"
+#include "convoy/road.h"
+#include "convoy/again.h"
 #define EA_SOUNDLOG 0
 #define PAINT_LOG 0                                      // (test builds)
 #include "paint/paint.h"
@@ -375,16 +387,92 @@ static int IniKey(const char* section, const char* usual) {
     const int key = !v[1] && isalnum((unsigned char)v[0]) && v[0] != '0' ? toupper((unsigned char)v[0]) : _strnicmp(v, "0x", 2) ? 0 : (int)strtol(v, nullptr, 16);
     return key <= 0 || key > 0xFE ? 0 : key;
 }
+#if EA_ROADTEST
+// which model each model instance was made of, by the instance's address (both CModelInstanceManager::CreateInstance)
+static struct ModelMade { void* volatile inst; char name[60]; } g_made[16384];
+static void ModelMadeNote(void* inst, const char* name, uint32_t hash) {
+    if (!inst) return;
+    for (uint32_t i = (uint32_t)((uintptr_t)inst >> 4) * 2654435761u >> 18, n = 0; n < 64; n++, i = (i + 1) & 16383) {
+        void* was = g_made[i].inst; if (was && was != inst) continue;
+        if (!was && InterlockedCompareExchangePointer(&g_made[i].inst, inst, nullptr) && g_made[i].inst != inst) continue;
+        if (name) { const char* s = strrchr(name, '/'); snprintf(g_made[i].name, sizeof g_made[i].name, "%s", s ? s + 1 : name); } else snprintf(g_made[i].name, sizeof g_made[i].name, "#%08X", hash);
+        return;
+    }
+}
+static const char* ModelMadeOf(void* inst) {
+    for (uint32_t i = (uint32_t)((uintptr_t)inst >> 4) * 2654435761u >> 18, n = 0; n < 64; n++, i = (i + 1) & 16383) if (g_made[i].inst == inst) return g_made[i].name;
+    return "?";
+}
+typedef void* (*CreateByHashFn)(void*, unsigned, const void*, bool, bool, int, bool); static CreateByHashFn CreateByHash_orig;
+static void* CreateByHash_hook(void* self, unsigned hash, const void* m, bool a, bool b, int c, bool e) { void* r = CreateByHash_orig(self, hash, m, a, b, c, e); ModelMadeNote(r, nullptr, hash); return r; }
+typedef void* (*CreateByNameFn)(void*, const void*, const void*, bool, bool, int, bool, int); static CreateByNameFn CreateByName_orig;
+static void* CreateByName_hook(void* self, const void* s, const void* m, bool a, bool b, int c, bool e, int f) {
+    void* r = CreateByName_orig(self, s, m, a, b, c, e, f); const uint8_t* p = (const uint8_t*)s;
+    ModelMadeNote(r, *(const size_t*)(p + 0x18) >= 16 ? *(const char* const*)p : (const char*)p, 0); return r;
+}
+// his body: each part's model, visible, opacity; the size of his pose; once for each driver all bones (model space, as the pose has them)
+static void BodyLog(uint8_t* who) {
+    uint8_t* am = who + 0x1B20; char line[900]; int n = 0;
+    for (int k = 0; k < 16; k++) if (uint8_t* inst = *(uint8_t**)(am + 0xB60 + 8 * k))
+        n += snprintf(line + n, sizeof line - n, " | %d %s vis %d op %.2f", k, ModelMadeOf(inst), ((bool (*)(void*))0x1400E9F10)(inst), ((float (*)(void*))0x140210230)(inst));
+    LogLine("body %p:%s", who, line);
+    n = 0;                                               // the models themselves: address and size of the mesh
+    for (int k = 0; k < 16; k++) if (uint8_t* inst = *(uint8_t**)(am + 0xB60 + 8 * k)) if (uint8_t* model = *(uint8_t**)(inst + 0x108)) {
+        const float* b = ((const float* (*)(void*))0x140570560)(model); n += snprintf(line + n, sizeof line - n, " | %d %p type %d, %.2f %.2f %.2f to %.2f %.2f %.2f", k, model, ((unsigned short (*)(void*))0x140869A70)(model), b[0], b[1], b[2], b[3], b[4], b[5]);
+    } else n += snprintf(line + n, sizeof line - n, " | %d NO MODEL", k);
+    LogLine("mesh %p:%s", who, line);
+    uint8_t* prod = *(uint8_t**)(*(uint8_t**)(who + 0x1C30) + 0x88); uint8_t** pose = *(uint8_t***)(prod + 0x38); const int bones = *(int*)(pose[0] + 0x30);
+    const float* q = (const float*)pose[3]; float lo[3] = { 9e9f, 9e9f, 9e9f }, hi[3] = { -9e9f, -9e9f, -9e9f }; int bad = 0;
+    for (int i = 0; i < bones && i < 400; i++) for (int k = 0; k < 3; k++) { const float x = q[12 * i + k]; if (!(fabsf(x) < 1e4f)) { bad++; continue; } lo[k] = fminf(lo[k], x); hi[k] = fmaxf(hi[k], x); }
+    LogLine("body %p: state %p, %d bones from %.2f %.2f %.2f to %.2f %.2f %.2f, %d bad", who, prod, bones, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], bad);
+    static uint8_t* done[6]; static int dones; for (int i = 0; i < dones; i++) if (done[i] == who) return; if (dones == 6) return;
+    static ULONGLONG first; static uint8_t* of; if (of != who) { of = who; first = GetTickCount64(); return; } if (GetTickCount64() - first < 1500) return;      // not in his first moment
+    done[dones++] = who;
+    for (int i = 0; i < bones && i < 400; i += 4) { n = 0; for (int k = i; k < i + 4 && k < bones; k++) { const float* b = q + 12 * k; n += snprintf(line + n, sizeof line - n, " ; %d %.3f %.3f %.3f %.4f %.4f %.4f %.4f", k, b[0], b[1], b[2], b[4], b[5], b[6], b[7]); } LogLine("bones %p%s", who, line); }
+}
+// tests (GOG): who drives each car the AI has: where he is in its frame, is he shown, which parts of his body there are ('+' shown, '-' hidden, '.' none)
+static void DriverLog() {
+    static ULONGLONG next; const ULONGLONG now = GetTickCount64(); if (now < next || !paint::A || paint::A->stamp != 0x566520B2) return; next = now + 2000;
+    __try {
+        const uint8_t* m = *(const uint8_t* const*)paint::A->Cars; if (!m) return;
+        uint8_t* const* list = *(uint8_t* const* const*)(m + 0x2A0); const int n = *(const int*)(m + 0x2A8); int said = 0;
+        for (int i = 0; list && i < n && i < 1024 && said < 4; i++) {
+            uint8_t* car = list[i]; if (!car || !((bool (*)(void*))paint::A->IsAI)(car)) continue;
+            void* sp[2] = {}; ((void* (*)(void*, void*, bool))0x1405A7B20)(car, sp, false);                 // CVehicle::GetDriver
+            if (sp[1]) InterlockedDecrement((volatile long*)((uint8_t*)sp[1] + 8));
+            const uint8_t* who = (const uint8_t*)sp[0]; if (!who) continue;
+            const float *c = (const float*)(car + 0x208), *q = (const float*)(who + 0x1D8); const float d[3] = { q[12] - c[12], q[13] - c[13], q[14] - c[14] }; float at[3];
+            for (int k = 0; k < 3; k++) at[k] = d[0] * c[4 * k] + d[1] * c[4 * k + 1] + d[2] * c[4 * k + 2];
+            char parts[17] = {}; const uint8_t* am = who + 0x1B20; for (int k = 0; k < 16; k++) parts[k] = !*(void* const*)(am + 0xB60 + 8 * k) ? '.' : am[0xBE0 + k] ? '+' : '-';
+            LogLine("driver: car %p%s, his %p at %.2f %.2f %.2f of it, flags %02X, parts %s", car, moto::Of(car) && moto::Of(car)->is == 1 ? " (MOTORCYCLE)" : "", who, at[0], at[1], at[2], who[0x430], parts); said++; BodyLog((uint8_t*)who);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { LogLine("driver: fault"); next = ~0ull; }
+}
+#endif
+#if EA_ROADTEST
+// how big the territories are (Pablo, 2026-12-26): one letter for each 200 m of -14 .. 14 km, once, 30 s after the start
+static void AreaLog() {
+    static bool done; static ULONGLONG first; if (done || !paint::A) return; if (!first) first = GetTickCount64(); if (GetTickCount64() - first < 30000) return; done = true;
+    static uint32_t ids[26]; int n = 0;
+    __try { for (int z = -14000; z <= 14000; z += 200) { char line[160]; int c = 0; for (int x = -14000; x <= 14000; x += 200) { const float p[3] = { (float)x, 400.f, (float)z }; const uint32_t t = paint::Territory(p); int i = 0; while (i < n && ids[i] != t) i++; if (i == n && n < 26) ids[n++] = t; line[c++] = i < 26 ? (char)('A' + i) : '?'; } line[c] = 0; LogLine("area %d %s", z, line); }
+        for (int i = 0; i < n; i++) LogLine("area %c = %08X", 'A' + i, ids[i]); } __except (EXCEPTION_EXECUTE_HANDLER) { LogLine("area: fault"); }
+}
+#endif
 static void EveryFrame() {
 #if EA_PERF
     perf::Frame(LogLine);
 #endif
     { PERF(HORN); horn::Frame(); }
-    { PERF(TANKER); tanker::Frame(); }
+    { PERF(TANKER); tanker::Frame(); again::Frame(moto::g_max); }
     { PERF(BIKES); moto::Each([](uint8_t* v) { paint::Seen(v); }); }
     { PERF(PAINT); paint::Frame(); }
+    road::Frame();
 #if PAINT_LOG
     paint::Map();
+#endif
+#if EA_ROADTEST
+    road::TestFrame();
+    DriverLog();
 #endif
 }
 static void InstallHorn() {
@@ -401,6 +489,55 @@ static void InstallPaint() {
 static void InstallTanker() {
     char path[MAX_PATH]; GameFolder(path, "dropzone\\editor\\entities\\a00\\exported\\a00_vehicle_empty_wartanker.ee");
     tanker::Init(LogLine, Jenkins, IniKey("Tanker", "T"), path);
+    char ini[MAX_PATH]; GameFolder(ini, "scripts\\EnhancedArchangels.ini");
+    tanker::g_convoyTank = GetPrivateProfileIntA("Tanker", "Convoys", 1, ini) != 0; LogLine("tanker: in convoys %s", tanker::g_convoyTank ? "yes" : "no");
+}
+
+#if EA_ROADTEST
+#include <dbghelp.h>
+#pragma comment(lib, "dbghelp.lib")
+// tests (GOG): the pose update's crash of enemybike1, whose animation it was; then a small dump beside the logs
+static LONG CALLBACK PoseCrash(EXCEPTION_POINTERS* e) {
+    static LONG once; const CONTEXT& c = *e->ContextRecord;
+    if (e->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || c.Rip < 0x1407D0410 || c.Rip > 0x1407D0790 || InterlockedExchange(&once, 1)) return EXCEPTION_CONTINUE_SEARCH;
+    __try {
+        const uint64_t* sp = (const uint64_t*)c.Rsp; const uint8_t* producer = (const uint8_t*)sp[0xD0 / 8];
+        LogLine("pose crash: producer %p, control %p, binding %p, animation %p, layer at %llX, control %llu of %llu", producer, (void*)c.R12, (void*)c.R13, (void*)c.Rsi, sp[0x38 / 8], c.Rbp, c.R15);
+        const uint64_t* q = (const uint64_t*)c.R13; LogLine("pose crash: binding %llX %llX %llX %llX %llX %llX", q[0], q[1], q[2], q[3], q[4], q[5]);
+        q = (const uint64_t*)c.Rsi; LogLine("pose crash: animation %llX %llX %llX %llX %llX %llX", q[0], q[1], q[2], q[3], q[4], q[5]);
+        const uint8_t* pose = *(const uint8_t* const*)(producer + 0x38); LogLine("pose crash: skeleton %.40s, %d bones", *(const char* const*)(*(const uint8_t* const*)pose + 0x10), *(const int*)(*(const uint8_t* const*)pose + 0x20));
+    } __except (EXCEPTION_EXECUTE_HANDLER) { LogLine("pose crash: no more to read"); }
+    char path[MAX_PATH]; GameFolder(path, "scripts\\EnhancedArchangels_pose.dmp");
+    HANDLE f = CreateFileA(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (f != INVALID_HANDLE_VALUE) {
+        MINIDUMP_EXCEPTION_INFORMATION x = { GetCurrentThreadId(), e, FALSE };
+        const BOOL ok = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), f, (MINIDUMP_TYPE)(MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithDataSegs), &x, nullptr, nullptr);
+        CloseHandle(f); LogLine("pose crash: dump %s", ok ? "written" : "failed");
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
+static bool IsOwnContainer(const char* container);       // is it in g_cars
+static void InstallRoad() {
+#if EA_ROADTEST
+    AddVectoredExceptionHandler(1, PoseCrash);
+    if (moto::A && moto::A->stamp == 0x566520B2) {
+        MH_STATUS a = MH_CreateHook((LPVOID)0x140718A70, (LPVOID)CreateByHash_hook, (LPVOID*)&CreateByHash_orig), b = MH_CreateHook((LPVOID)0x140718AE0, (LPVOID)CreateByName_hook, (LPVOID*)&CreateByName_orig);
+        if (a == MH_OK) a = MH_EnableHook((LPVOID)0x140718A70); if (b == MH_OK) b = MH_EnableHook((LPVOID)0x140718AE0); LogLine("model names: %s, %s", MH_StatusToString(a), MH_StatusToString(b));
+    } else LogLine("model names: no");
+#endif
+    char ini[MAX_PATH], folder[MAX_PATH]; GameFolder(ini, "scripts\\EnhancedArchangels.ini"); GameFolder(folder, "");
+    road::g_people = GetPrivateProfileIntA("Convoys", "People", 20, ini);
+#if EA_ROADTEST
+    road::g_usualFirst = GetPrivateProfileIntA("Tests", "UsualPeople", 0, ini);
+#endif
+    road::Init(LogLine, Jenkins, g_sigs[SIG_ROADCARS].resolved, g_sigs[SIG_CARFILE].resolved, GetPrivateProfileIntA("Road", "Trucks", 1, ini) != 0,
+        EA_ROADTEST ? GetPrivateProfileIntA("Road", "Test", 0, ini) : 0, folder, IsOwnContainer,
+        road::FindGame(moto::A ? moto::A->stamp : 0),                      // ResolveConvoysCompositionCritical
+        GetPrivateProfileIntA("Motorcycles", "Convoys", 0, ini) != 0, GetPrivateProfileIntA("Motorcycles", "Road", 0, ini), GetPrivateProfileIntA("Tests", "ConvoyLeader", 0, ini),
+        GetPrivateProfileIntA("Convoys", "Trucks", 1, ini) != 0, g_sigs[SIG_CARNEEDS].resolved);
+    paint::g_enemys = road::LeaderPaint;
+    again::Init(LogLine, moto::A ? moto::A->stamp : 0, GetPrivateProfileIntA("Tests", "ConvoyAgain", -1, ini));
 }
 
 // ------------------------------------------------------------ text table --
@@ -1511,8 +1648,23 @@ static OwnCar g_cars[] = {
     // pulled by the War Rig (hitch/tanker.h)
     { "tanker", "a00_vehicle_empty_wartanker.ee", nullptr },
     // an enemy convoy's leader with the War Rig's body (tools/carbodies/build_convoy_leader.py)
-    { "convoy War Rig", "a00_ac_convoy_leader_fueler.ee", nullptr },
+    { "convoy War Rig", "a00_ac_convoy_leader_warrip.ee", nullptr },
+    { "convoy Rustlung", "a00_ac_convoy_leader_convoytruck.ee", nullptr },
+    // in the driving Scrapulance's place (convoy/road.h)
+    { "road Rustlung with scrap", "a00_en_road_scrotus_rustlung_scrap.ee", nullptr },
+    { "road Skullbox with scrap", "a00_en_road_scrotus_skullbox_scrap.ee", nullptr },
+    // the motorcycle with an enemy on it (tools/carbodies/build_moto_enemy.py)
+    { "enemy motorcycle", "a00_en_road_scrotus_moto.ee", nullptr },
+    { "convoy motorcycle", "scrotus_moto_1boarder.ee", nullptr },
+    { "convoy Skullbox", "a00_ac_convoy_leader_skullbox.ee", nullptr },
+    { "convoy Rustlung with fuel", "a00_ac_convoy_leader_rustlung.ee", nullptr },
+    { "convoy Land Mover", "a00_ac_convoy_leader_landmover.ee", nullptr },
+    { "convoy Big Chief Chariot", "a00_ac_convoy_leader_bigchief.ee", nullptr },
 };
+static bool IsOwnContainer(const char* container) {
+    for (const OwnCar& c : g_cars) if (!_stricmp(c.container, container)) return true;
+    return false;
+}
 typedef bool (*UpdateCachedFn)(void* loader, unsigned revision, unsigned ext, const char* name, const unsigned char* data, unsigned size);
 static UpdateCachedFn UpdateCached_orig = nullptr;
 
@@ -2110,6 +2262,9 @@ static void SetParts_hook(void* vehicle, void* container) {
     void* outer = t_chassisMade;
     t_wantWheels = want; t_chassisMade = nullptr;
     SetParts_orig(vehicle, container);
+#if EA_ROADTEST
+    if (t_chassisMade) LogLine("vehicle made: %p, chassis %p", vehicle, t_chassisMade);
+#endif
     if (t_chassisMade) { moto::Made(vehicle, t_chassisMade); tanker::Made(vehicle, t_chassisMade); }
     t_wantWheels = saved; t_chassisMade = outer;
 }
@@ -2209,6 +2364,9 @@ static void ApplyAction_hook(void* chassis, float dt) {
     }
 }
 static void ChassisDtor_hook(void* chassis) {
+#if EA_ROADTEST
+    LogLine("vehicle gone: chassis %p", chassis);
+#endif
     moto::Gone(chassis); tanker::Gone(chassis); paint::Gone(chassis);
     for (auto& slot : g_wheelExt) {
         WheelExt* e = slot;
@@ -2538,11 +2696,11 @@ static void AxleJoint_hook(uint8_t* v, unsigned axleJoint, unsigned underJoint, 
     int hook = g_hookOk ? ((FindBoneFn)A_FindBone)(ctrl, &g_hHook) : 0;
     int axle = ((FindBoneFn)A_FindBone)(ctrl, &g_hRigAxle);
     if (hook > 0) HookSwing(v, ctrl, hook, 0.50f);
-    if (axle <= 0) return;                                  // another six-wheel vehicle
+    if (axle <= 0) { tanker::SeenTruck(v); return; }        // another six-wheel vehicle (Rustlung)
     if (((FindBoneFn)A_FindBone)(ctrl, &g_hHook) <= 0) {    // the War Rig (the canal truck has no blades)
         g_rigVehicle = v; tanker::SeenRig(v);
         if (g_bladesOk) RigBlades(wheels);
-    }
+    } else tanker::SeenTruck(v);                            // Skullbox: its escorts' places, if it leads a convoy
     AxleJoint_orig(v, (unsigned)axle, 0, 4, 5);
     RigJoint c1 = {}, c2 = {};
     ((JointFn)A_GetJoint)(ctrl, (int)axleJoint, &c1);
@@ -3084,8 +3242,19 @@ static void InstallMod() {
     else LogLine("motorcycle: off (the vehicle hooks are not in place)");
     InstallHorn();
     InstallTanker();
+    InstallRoad();
     InstallPaint();
     moto::g_everyFrame = EveryFrame;
+    static const uintptr_t getDriver = !paint::A ? 0 : paint::A->stamp == 0x566520B2 ? 0x1405A7B20 : paint::A->stamp == STEAM_EXE_TIMESTAMP ? 0x1421DC2E0 : 0;      // CVehicle::GetDriver
+    if (getDriver) moto::g_driver = [](uint8_t* car) -> uint8_t* {
+        void* sp[2] = {}; ((void* (*)(void*, void*, bool))getDriver)(car, sp, false);
+        if (sp[1]) InterlockedDecrement((volatile long*)((uint8_t*)sp[1] + 8));
+        return (uint8_t*)sp[0];
+    };
+#if EA_ROADTEST
+    moto::g_nearLog = true; road::g_playersCar = []() -> void* { return moto::PlayersVehicle(); }; road::g_there = []() { static bool was; for (auto& s : moto::g_seen) if (s.is == 1 && s.enemys) was = true; return was; };
+#endif
+    moto::g_enemys = [](uint8_t* car) { return paint::A && paint::Alive(car) && ((bool (*)(void*))paint::A->IsAI)(car); };
 #if EA_STEAMDIAG
     InstallSteamDiag();
 #endif

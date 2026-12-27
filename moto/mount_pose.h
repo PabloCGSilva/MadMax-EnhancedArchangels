@@ -203,16 +203,80 @@ MOUNT_SEQ LIFT_FAR = { 3.3f, 2.75f,
         { 0, { { 1.35f, 1.65f, 1 }, { 2.2f, 2.55f, 0 } } },
         { .122f, { { .377f, 1.056f, .118f }, { 1.175f, 2.186f, .982f }, { 1.929f, 2.568f, .069f } } } } } };
 
+// the one behind the rider (enemies): off to the left (off to the right: the mirror image), over the tail while the rider still holds the bike: up on the peg, a hand on the rider's shoulder
+MOUNT_SEQ PIL_OFF = { 2.5f, 1.95f,
+    /* lean */ { 0, {} },
+    /* hx */ { 0, { { .2f, .8f, -.1f }, { .8f, 1.35f, -.36f }, { 1.3f, 1.95f, -.66f }, { 1.9f, 2.4f, -.8f } } },
+    /* hy */ { .995f, { { .15f, .85f, 1.25f }, { 1.3f, 1.95f, .93f } } },
+    /* hz */ { .67f, { { .15f, .85f, .6f }, { 1.3f, 2.2f, .66f } } },
+    /* hb */ { 1, { { 1.15f, 1.7f, 0 } } },
+    /* tp */ { .05f, { { .15f, .7f, .36f }, { .8f, 1.3f, .42f }, { 1.6f, 2.35f, .08f } } },
+    /* tr */ { 0, { { .7f, 1.2f, -.06f }, { 1.5f, 2.1f, 0 } } },
+    /* ty */ { 0, { { .2f, .7f, -.1f }, { 1.1f, 1.7f, .12f }, { 1.7f, 2.45f, .6f } } },
+    /* pp */ { .05f, { { .4f, 1, .28f }, { 1.45f, 2.1f, .03f } } },
+    /* pr */ { 0, { { .5f, 1, -.4f }, { 1.45f, 2.05f, 0 } } },
+    /* py */ { 0, { { .9f, 1.5f, .45f }, { 1.7f, 2.4f, .6f } } },
+    /* look */ { 0, { { .05f, .35f, -.4f }, { .8f, 1.2f, 0 } } },
+    /* nod */ { .02f, { { .05f, .35f, .35f }, { .9f, 1.4f, .15f }, { 1.8f, 2.3f, .02f } } },
+    /* gr */ { 0, {} },
+    /* rt */ { 0, {} },
+    /* gl */ { 0, { { .1f, .5f, 1 }, { 1.45f, 1.9f, 0 } } },
+    /* lt */ { 1, {} },
+    { { { .215f, .4f, .585f, 1 },
+        { { .3f, 1.75f, { { .36f, .62f, .86f, 1 }, { .33f, .98f, 1.16f, 1 }, { 0, 1.13f, 1.28f, 1 }, { -.34f, 1.02f, 1.18f, .5f }, { -.6f, .55f, 1, 0 }, { -.69f, 0, .76f, 0 }, END } } },
+        { .1f, { { .8f, 1.5f, .3f }, { 1.7f, 2.3f, .6f } } },
+        { 0, { { .35f, .8f, .45f }, { 1.2f, 1.6f, .2f }, { 1.65f, 1.95f, 0 } } },
+        { 0, { { .4f, .7f, 1 }, { 1.2f, 1.7f, 0 } } },
+        { .2f, { { .4f, 1, .8f }, { 1.2f, 1.7f, .3f } } } },
+      { { -.215f, .4f, .585f, 1 },
+        { { 1.6f, 2.2f, { { -.38f, .4f, .5f, .5f }, { -.68f, .16f, .47f, 0 }, { -.91f, 0, .58f, 0 }, END } } },
+        { -.1f, { { 1.5f, 2.1f, .4f } } },
+        { 0, { { .7f, 1.2f, .3f }, { 1.5f, 1.9f, .3f }, { 1.95f, 2.15f, 0 } } },
+        { 0, { { 1.5f, 1.7f, .5f }, { 1.8f, 2.05f, 0 } } },
+        { .35f, { { .2f, .8f, .1f }, { 1.5f, 2, .1f } } } } } };
+// and on, from the left, the rider sits already: a hand on his shoulder, the near foot on the peg, up, the far leg over the tail
+MOUNT_SEQ PIL_ON = { 2.7f, 2.05f,
+    /* lean */ { 0, {} },
+    /* hx */ { -.78f, { { 0, .5f, -.7f }, { .55f, 1.1f, -.4f }, { .95f, 1.55f, -.15f }, { 1.45f, 2.1f, 0 } } },
+    /* hy */ { .93f, { { .3f, .7f, .91f }, { .6f, 1.25f, 1.22f }, { 1.5f, 2.15f, .995f } } },
+    /* hz */ { .66f, { { 0, .6f, .62f }, { .6f, 1.2f, .58f }, { 1.4f, 2.1f, .67f } } },
+    /* hb */ { 0, { { .8f, 1.4f, 1 } } },
+    /* tp */ { .06f, { { .2f, .7f, .24f }, { .7f, 1.25f, .44f }, { 1.6f, 2.25f, .05f } } },
+    /* tr */ { 0, { { .7f, 1.2f, -.05f }, { 1.5f, 2, 0 } } },
+    /* ty */ { 1.25f, { { .1f, .7f, .65f }, { .7f, 1.3f, .15f }, { 1.4f, 2, 0 } } },
+    /* pp */ { .03f, { { .7f, 1.25f, .3f }, { 1.5f, 2.1f, .05f } } },
+    /* pr */ { 0, { { .75f, 1.3f, -.4f }, { 1.5f, 2.1f, 0 } } },
+    /* py */ { 1.25f, { { .1f, .7f, .8f }, { .8f, 1.4f, .3f }, { 1.4f, 2, 0 } } },
+    /* look */ { 0, { { .2f, .6f, .2f }, { 1.3f, 1.8f, 0 } } },
+    /* nod */ { .1f, { { .2f, .6f, .35f }, { 1.3f, 1.8f, .1f }, { 2, 2.4f, .02f } } },
+    /* gr */ { 0, {} },
+    /* rt */ { 0, {} },
+    /* gl */ { 0, { { .15f, .55f, 1 }, { 1.75f, 2.2f, 0 } } },
+    /* lt */ { 1, {} },
+    { { { -.66f, 0, .8f, 0 },
+        { { .85f, 2, { { -.68f, .4f, 1, 0 }, { -.52f, .88f, 1.18f, .3f }, { -.2f, 1.11f, 1.29f, 1 }, { .16f, 1.1f, 1.24f, 1 }, { .37f, .86f, 1, 1 }, { .34f, .55f, .74f, 1 }, { .215f, .4f, .585f, 1 } } } },
+        { 1.2f, { { .8f, 1.4f, .4f }, { 1.5f, 2, .1f } } },
+        { 0, { { .65f, 1.05f, .5f }, { 1.5f, 1.95f, 0 } } },
+        { 0, { { .95f, 1.25f, 1 }, { 1.65f, 2, 0 } } },
+        { 0, { { .9f, 1.5f, .8f }, { 1.6f, 2.1f, .2f } } } },
+      { { -.84f, 0, .52f, 0 },
+        { { .2f, .75f, { { -.68f, .26f, .5f, 0 }, { -.42f, .5f, .54f, .5f }, { -.215f, .4f, .585f, 1 }, END } } },
+        { 1.2f, { { .2f, .7f, .2f }, { 1.3f, 1.9f, -.1f } } },
+        { 0, { { .2f, .5f, .3f }, { .6f, .85f, .1f }, { .9f, 1.3f, .3f }, { 1.6f, 2, 0 } } },
+        { 0, {} },
+        { 0, { { .2f, .6f, .35f }, { 1.5f, 2, .35f } } } } } };
+
 static const float MOUNT_PACE = 1.66f;                      // how much faster than written the game plays them (Pablo: a little slow; a third faster again)
 struct Mount {
     float t = 0; bool off = false; float s = -1;              // s: -1 = on the left side, 1 = on the right one
     int lift = 0; float lean0 = 0;                             // the bike lies: 1 = towards him, 2 = away from him; the lean it lies at
     bool walk = false; float t0 = 0, x = 0, z = 0, yaw = 0;    // getting on: where he was (G, yaw to the right) at t0 <= 0, and steps from there to the start
     int steps = 2;
+    bool pillion = false;                                      // the one behind the rider
 };
 static const float APPROACH = 0.45f;                        // he is at the start of the sequence by then
-inline const Seq& MountSeq(const Mount& M) { return M.off ? OFF_LEFT : M.lift == 1 ? LIFT_NEAR : M.lift == 2 ? LIFT_FAR : M.s < 0 ? ON_LEFT : ON_RIGHT; }
-inline bool MountMirror(const Mount& M) { return M.off ? M.s > 0 : M.lift && M.s < 0; }                  // off on the right (the left is blocked), lifted from the left: the mirror image
+inline const Seq& MountSeq(const Mount& M) { return M.pillion ? M.off ? PIL_OFF : PIL_ON : M.off ? OFF_LEFT : M.lift == 1 ? LIFT_NEAR : M.lift == 2 ? LIFT_FAR : M.s < 0 ? ON_LEFT : ON_RIGHT; }
+inline bool MountMirror(const Mount& M) { return M.off || M.pillion ? M.s > 0 : M.lift && M.s < 0; }                  // off on the right (the left is blocked), lifted from the left: the mirror image
 inline float At(const Track& k, float t) {
     float v = k.v0, last = k.v0;
     for (const Mv& m : k.m) {
@@ -333,7 +397,8 @@ inline void MountPose(const Mount& M, float lean, const float* ground, const Q* 
         const float g = At(r ? K.gr : K.gl, t), bar = At(r ? K.rt : K.lt, t);
         const float b1 = fmaxf(bar, 0.f), low = smooth((fabsf(lean) - 0.45f) / 0.5f);       // bar -1: the tank's edge on his side; the lower grip of a lying bike is out of reach: nearer the middle
         V hold = Leaned(mix(mix(V{ m * 0.02f, 1.06f, 0.02f }, V{ sg * 0.14f, 0.93f, 0.08f }, fmaxf(-bar, 0.f)), V{ m * 0.335f * (lean * m < 0 ? 1 - 0.65f * low : 1.f), 1.131f, -0.287f }, b1) + Y * (0.16f * b1 * (1 - b1)), lean);
-        V rest = sh + side * (m * 0.08f) + Y * -0.49f + ahead * 0.08f;
+        if (M.pillion) hold = Leaned(V{ sg * -0.19f, 1.475f, 0.36f }, lean);                   // the rider's near shoulder
+        V rest = sh + side * (m * (M.pillion ? 0.20f : 0.08f)) + Y * (M.pillion ? -0.45f : -0.49f) + ahead * 0.08f;
         V hz = norm(mix(side, rot(tilt, V{ 0.967f, 0, m * 0.256f }), g)), f0 = norm(mix(Y * -1.f + ahead * 0.15f, mix(rot(tilt, V{ 0, -0.25f, -1.f }), norm(hold - sh), low), g)), hy = norm(f0 - hz * dot(f0, hz));
         V hx = cross(hy, hz);
         V wrist = mix(rest, hold - hx * 0.036f - hy * 0.070f, g) + ahead * (0.10f * g * (1 - g) * 4 * 0.5f);
