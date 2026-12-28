@@ -68,6 +68,7 @@ static const Addresses* A;                               // of the running game
 struct alignas(16) Mat4 { float m[16]; };
 static float g_playerPos[3];
 static uint8_t* g_max;                                   // the player's CCharacter
+static uint8_t* g_player;                                // CPlayer, whose character he is
 static uint8_t* g_car;                                   // the motorcycle at hand: Max on it or near it
 static uint8_t* volatile g_trackedChassis;               // its CPhysicsVehicleChassis (+0x1648)
 static float g_track;                                    // tests: > 0 = telemetry in the log
@@ -632,10 +633,10 @@ static int FoeBone(int i) {                              // Max's bone -> the en
 static const int FOE_BONES = 159;
 struct Sat { rider::State st; float weight; LARGE_INTEGER last; };                       // one body's way into the pose and out of it
 struct Leap { float t, want; bool left, goes, air; };                // the one behind, on his way to a car (jump_pose.h): t = where in it, want = how long he still waits for his chance
-struct FoeMove { rider::Mount m; volatile bool on; uint8_t* volatile who; volatile float w, wait, quit; float real, ground[2]; uint32_t state; volatile ULONGLONG seen; rider::State st; Sat clock;  volatile bool free, placed; float at[16], put[3], slip; };      // he gets off or on (foe_mount.h)
+struct FoeMove { rider::Mount m; volatile bool on; uint8_t* volatile who; volatile float w, wait, quit; float real, ground[2]; uint32_t state; volatile ULONGLONG seen; rider::State st; Sat clock;  volatile bool free, placed; float at[16], put[3], slip, wait0; bool forced; };      // he gets off or on (foe_mount.h)
 struct Foe {
     uint8_t* volatile who; uint8_t* car; rider::In in; Sat sat; float vel[3], acc[2]; bool on, fresh; float gone; uint8_t* volatile second; Sat pillion; Leap leap; volatile ULONGLONG drawn;
-    FoeMove mv[2]; bool holds, set, lifted; float keep[3], back[2], stay, leans, held, low, up0, lean0;            // [0] the rider, [1] the one behind; the bike held meanwhile
+    FoeMove mv[2]; bool holds, set, lifted, pulled; float pullT; float keep[3], back[2], stay, leans, held, low, up0, lean0;            // [0] the rider, [1] the one behind; the bike held meanwhile
     bool Busy() const { return mv[0].on || mv[1].on || holds; }
 };      // second: the one behind him, at the same place for the game
 static Foe g_foes[8];                                    // the game thread fills them (FoeInput), h_CharUpdateIK of that character uses his
@@ -817,6 +818,7 @@ static void h_AnimEvent(uint8_t* am, const void* ev, const void* data) {
     if (g_max && am == g_max + 0x1B20) __try { BagKeep("event"); } __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 
+typedef bool (*AddEntry_t)(uint8_t*, uint8_t*); static AddEntry_t o_AddEntry;      // CInteractionUserProxy::ValidationAddEntry
 #if !MOTO_LAB
 struct Seen { uint8_t* volatile car; uint8_t* chassis; int is; float age; bool known, parked; Mat4 at; bool enemys, foe; uint8_t* place; };        // place: the interaction that puts somebody behind the rider (foe_mount.h); is: 0 not looked at yet, 1 a motorcycle; at: where it is parked; foe: enemies get off or on it (foe_mount.h)
 static Seen g_seen[96];
@@ -937,8 +939,6 @@ static void FallCheck(float dt) {
 // fell. Lying: the game lets Max sit on it as it lies and rights it under him, so its entries are refused (h_AddEntry) and R, held next to
 // it, lifts it first; then the game's own way in is open again.
 // CInteractionUserProxy::ValidationAddEntry(entry): entry +0x68 graph, graph +0x60 context
-typedef bool (*AddEntry_t)(uint8_t*, uint8_t*);
-static AddEntry_t o_AddEntry;
 static volatile bool g_noEntry;
 static uint8_t* g_proxyOf;                               // whose it was when it was seen
 static uint8_t* g_maxProxy;                              // Max's CInteractionUserProxy (+8 = the character; valid entries +0x240 .. +0x248)
@@ -1036,6 +1036,7 @@ static void Stand(float dt) {
             lifted = false; keep[1] = low + rider::MountRise(leans);
             if (fabsf(leans) > 0.3f) { g_parked = set = false; Say("stand: he lets go of it (roll %.0f)", leans * DEG); return; }
         }
+        if (g_mounting && !g_parked && m[5] > 0.75f && sp < 3.f) { g_parked = true; set = false; Say("stand: held while he gets on"); }      // straight from under its rider: it never stood on its stand
         if (g_parked) {
             if (!lifted && (sp > 2.5f || (m[5] < 0.6f && sp > 0.5f))) { g_parked = set = false; Say("stand: knocked over (%.1f m/s, up %.2f)", sp, m[5]); return; }
             // on its stand; upright while he pulls it up to get on and when he sits on it
@@ -1152,6 +1153,7 @@ static void InstallHooks() {
     Hook("UpdateIK", A->UpdateIK, h_CharUpdateIK, &o_CharUpdateIK);
 #if !MOTO_LAB
     if (const uintptr_t at = DO_INTERACTION[A - BUILDS]; *(const uint64_t*)at == 0x6C894808245C8948ULL) Hook("DoInteraction", at, h_DoInteraction, &o_DoInteraction);
+    if (const uintptr_t at = SEND_EVENTS[A - BUILDS]; *(const uint64_t*)at == 0x6C894810245C8948ULL) Hook("SendEvents", at, h_SendEvents, &o_SendEvents);
 #endif
     Hook("CAnimatedModel::HandleEvent", A->AnimEvent, h_AnimEvent, &o_AnimEvent);
     Hook("GetPlayerVehicleFirstPersonTransform", A->FirstPerson, h_FirstPerson, &o_FirstPerson);
@@ -1212,7 +1214,7 @@ static void Pick(float dt) {
             if (is != 1) continue;
             Say("motorcycle: here (%p)", car);
         }
-        if (car != in && g_enemys && g_enemys(car)) {             // ridden by an enemy: neither held on its stand nor balanced here; once he is off, it falls
+        if (car != in && g_enemys && g_enemys(car) && !JustTaken(car)) {             // ridden by an enemy: neither held on its stand nor balanced here; once he is off, it falls
             if (!s.enemys) { s.enemys = true; Say("motorcycle: %p has an enemy on it", car); }
             s.known = true; s.parked = false; continue;
         }
@@ -1271,7 +1273,7 @@ static void h_UpdateController(void* player, float dt) {
     bool ok = false;
     __try {
         uint8_t* ch = *(uint8_t**)((uint8_t*)player + 0x20);
-        if (ch && *(uintptr_t*)(ch + 8) == A->characterVtable) { memcpy(g_playerPos, ch + 0x208, 12); g_max = ch; ok = true; }
+        if (ch && *(uintptr_t*)(ch + 8) == A->characterVtable) { memcpy(g_playerPos, ch + 0x208, 12); g_max = ch; g_player = (uint8_t*)player; ok = true; }
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
     if (ok && dt > 0.f && dt < 0.5f) Tick(dt);
 }

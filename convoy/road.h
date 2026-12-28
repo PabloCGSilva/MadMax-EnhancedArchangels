@@ -64,7 +64,14 @@ static int Setup_hook(void* p, void* node, unsigned pin) {
 // game's near, the riders' bodies are not drawn). The missions' convoys (1, 2) and unknown ones stay as they are.
 #define GUARD_DIR "editor/entities/a00/activities/exported/convoy/guards/"
 struct Bike { const char* name; const char* container; const char* entity; bool installed; uint64_t id; Text text; Profile mapping; };
-static Bike g_roadBike = { "road's", "a00_en_road_scrotus_moto.ee", ROAD_DIR "a00_en_road_scrotus_moto.expentity" };
+static Bike g_roadBikes[] = {                                                             // each faction's own two people on it; in the order of g_encounters
+    { "road's (Scrotus)", "a00_en_road_scrotus_moto.ee", ROAD_DIR "a00_en_road_scrotus_moto.expentity" },
+    { "road's (Roadkill)", "a00_en_road_roadkill_moto.ee", ROAD_DIR "a00_en_road_roadkill_moto.expentity" },
+    { "road's (Buzzards)", "a00_en_road_buzzards_moto.ee", ROAD_DIR "a00_en_road_buzzards_moto.expentity" },
+    { "road's (Stank Gum)", "a00_en_road_gastown_moto.ee", ROAD_DIR "a00_en_road_gastown_moto.expentity" },      // a faction of its own to the game (16; Scrotus 2, Roadkill 3, Buzzards 4)
+};
+static bool RoadBike(const Bike* b) { return b >= g_roadBikes && b < g_roadBikes + _countof(g_roadBikes); }
+static bool AnyRoadBike() { for (const Bike& b : g_roadBikes) if (b.installed) return true; return false; }
 static Bike g_guardBike = { "convoys'", "scrotus_moto_1boarder.ee", GUARD_DIR "scrotus_moto_1boarder.expentity" };
 // the Land Mover as a convoy's leader (Pablo 2026-12-26; tools/carbodies/build_landmover_leader.py)
 static Bike g_landMover = { "Land Mover", "a00_ac_convoy_leader_landmover.ee", "editor/entities/a00/activities/exported/convoy/leader/a00_ac_convoy_leader_landmover.expentity" };
@@ -80,10 +87,26 @@ static struct Convoy { unsigned id; int bikes; bool truck; const char* ours; uns
     { 0x65A2BD47, 0, false, "The Dunes", 0x47DB4875, &g_bigChief },                                      // hash of worldrepop_convoy5_cars; always the Big Chief Chariot
     { 0xB00D9BC9, 2, true, "Knit Sack", 0x47DB4875 },                                                        // hash of worldrepop_convoy3_cars
 };
-static struct Encounter { unsigned id; Profile profile; } g_encounters[] = {             // road_scrotus_2, _3, _4 without the Scrapulance
-    { 0x777751D0 }, { 0x479CF6FF }, { 0xA489C605 }, { 0x9344F0CA }, { 0x3E4A249A }, { 0xFD9ED98A }, { 0xC1DABC1C }, { 0x94608FF5 }, { 0xB45AFF64 }, { 0xC9D77995 }, { 0xB8ED2869 },
+// every road encounter of the four factions (tools/carbodies/encounters/read_tables.py gog <faction>), of one, two or three cars, and whose it is (g_roadBikes). Not here: the driving
+// Scrapulance's (25498A08, it stays the trucks')
+static const struct { unsigned id; int whose; } g_encounters[] = {
+    { 0xF9FC822D, 0 }, { 0x5F9E06AD, 0 }, { 0x9105E5C7, 0 }, { 0x44EA0023, 0 },
+    { 0x777751D0, 0 }, { 0x479CF6FF, 0 }, { 0xA489C605, 0 }, { 0x97BE58E4, 0 }, { 0x9344F0CA, 0 }, { 0x3E4A249A, 0 }, { 0xFD9ED98A, 0 }, { 0xC1DABC1C, 0 },
+    { 0xE1BE5362, 0 }, { 0x94608FF5, 0 }, { 0xB45AFF64, 0 }, { 0xC9D77995, 0 }, { 0xB8ED2869, 0 }, { 0x4234060F, 0 }, { 0xD6B8E0D7, 0 }, { 0xED465522, 0 },
+    { 0x15D0BCB0, 0 },
+    { 0x36FE866D, 1 }, { 0x58A70EA3, 1 }, { 0xC7586DB0, 1 },
+    { 0x6F67BFE6, 1 }, { 0x2ED1AB3B, 1 }, { 0x5B29187A, 1 }, { 0x14DC6915, 1 }, { 0x044E29C6, 1 }, { 0x529F5EBE, 1 }, { 0xB72762B8, 1 }, { 0x24C0BDC0, 1 },
+    { 0x4A4EC954, 1 },
+    { 0x411045BE, 1 }, { 0xA29DD1CA, 1 }, { 0x61F45B5E, 1 }, { 0xA621DAFA, 1 }, { 0xAB0344CB, 1 }, { 0x274768A3, 1 }, { 0x7E616A09, 1 }, { 0xA3302334, 1 },
+    { 0xE0AE6F23, 2 }, { 0x66B2B48E, 2 }, { 0xC94B64F4, 2 },
+    { 0x173B20E9, 2 }, { 0xA10C009A, 2 }, { 0x14ECE20D, 2 }, { 0xE6FA16B5, 2 }, { 0xD5F23B5C, 2 }, { 0xB3085EC4, 2 }, { 0xF0FDC8EE, 2 }, { 0xB521EFC8, 2 },
+    { 0xDE9CD1DA, 2 },
+    { 0xDC7B3A62, 2 }, { 0x292E0BFD, 2 }, { 0x9B7B7E67, 2 }, { 0x486AA8A5, 2 },
+    { 0xAC268B79, 3 }, { 0x8D518F97, 3 }, { 0x0B53D563, 3 }, { 0x6307EA0A, 3 },
 };
-static Hash g_bikeCars[3]; static int g_bikeShare;                                       // percent of those encounters
+static bool g_bikeTest, g_bikeAny; static int g_bikeAs = -1; static volatile LONG g_bikeAsked;                                // tests; how often the road motorcycle was asked for
+static Hash g_bikeCars[_countof(g_encounters) + 1][3]; static Profile g_bikeGroups[_countof(g_encounters) + 1];      // one per encounter, the last one for the tests: the game may still hold the one before
+static int g_bikeShare;                                       // percent of those encounters
 static ResolveFn Convoy_orig; static bool g_convoyBikes;                                  // the ini: bikes among the escorts of the game's own convoys
 static bool g_convoyTrucks;                                                               // the ini: the seven free routes are shared out (g_plans below)
 // Convoys of our own (World Repop, tools/carbodies/convoy): their list of vehicles is ours too, the game does not know its id. A vehicle of ours that is not installed: the game's.
@@ -335,26 +358,36 @@ static bool Convoy_hook(void* manager, unsigned id, const Profile** out) {
     }
     return ok;
 }
-static bool RoadBikes(unsigned id, const Profile** out) {
-    if (!g_roadBike.installed || g_bikeShare <= 0) return false;
-    for (Encounter& e : g_encounters) if (e.id == id) {
-        static ULONGLONG asked; static unsigned last; static bool bikes;                 // the graph asks once per car: the answer holds while it asks
-        EnterCriticalSection(&g_lock);
-        const ULONGLONG now = GetTickCount64();
-        if (now - asked > 20000 || id != last) {
-            LARGE_INTEGER t; QueryPerformanceCounter(&t); last = id;
-            bikes = (int)((uint64_t)(t.QuadPart * 0x9E3779B97F4A7C15ull >> 33) % 100) < g_bikeShare; Say("motorcycles: encounter %08X: %s", id, bikes ? "two of them and a Stinkwheel" : "the usual cars");
-        }
-        asked = now; const bool yes = bikes;
-        if (yes) *out = &e.profile;
-        LeaveCriticalSection(&g_lock);
-        return yes;
+// as many vehicles as the game's group has: one bike, two bikes, or two bikes and the group's third car (Pablo 2026-12-27: bikes in random encounters)
+static bool g_inTurn;                                                                  // test 50: the usual cars, Scrotus's bikes, the usual cars, Roadkill's ...
+static bool RoadBikes(void* manager, unsigned id, const Profile** out) {
+    if (g_bikeShare <= 0 || (*out)->nHashes < 1 || (*out)->nHashes > 3) return false;
+    int at = 0; while (at < (int)_countof(g_encounters) && g_encounters[at].id != id) at++;
+    const bool his = at < (int)_countof(g_encounters); const Bike& bike = g_roadBikes[g_bikeAs >= 0 ? g_bikeAs : his ? g_encounters[at].whose : 0];
+    if (!bike.installed) return false;
+    if (!his && !(g_bikeAny && OnRoad(manager, *out))) return false;
+    static ULONGLONG asked; static unsigned last; static bool bikes;                     // the graph asks once per car: the answer holds while it asks
+    EnterCriticalSection(&g_lock);
+    const ULONGLONG now = GetTickCount64(); const int n = (int)(*out)->nHashes;
+    if (now - asked > 20000 || id != last) {
+        LARGE_INTEGER t; QueryPerformanceCounter(&t); last = id;
+        bikes = (int)((uint64_t)(t.QuadPart * 0x9E3779B97F4A7C15ull >> 33) % 100) < g_bikeShare;
+        if (g_inTurn) { static int turn; bikes = turn++ & 1; if (!bikes) g_bikeAs = (g_bikeAs + 1) % 4; }      // the next turn's
+        Say("motorcycles: encounter %08X of %d, %s%s: %s", id, n, bike.name, his ? "" : " (another's: test)", !bikes ? "the usual cars" : n == 1 ? "a motorcycle" : n == 2 ? "two motorcycles" : "two motorcycles and its third car");
     }
-    return false;
+    asked = now; const bool yes = bikes;
+    if (yes) {
+        Hash* c = g_bikeCars[at]; c[0] = { LEADER, bike.id }; c[1] = { SECOND, bike.id };
+        for (int i = 0; i < n; i++) if ((*out)->hashes[i].key == THIRD) c[2] = (*out)->hashes[i];
+        if (n == 3 && !c[2].value) c[2] = { THIRD, ESCORT_1 };
+        g_bikeGroups[at] = { id, nullptr, 0, c, (uint64_t)n, nullptr, 0 }; *out = &g_bikeGroups[at];
+    }
+    LeaveCriticalSection(&g_lock);
+    return yes;
 }
 static bool Composition_hook(void* manager, unsigned id, const Profile** out) {
     bool ok = Composition_orig(manager, id, out);
-    if (ok && out && !g_test && RoadBikes(id, out)) return ok;
+    if (ok && out && *out && !g_test && RoadBikes(manager, id, out)) return ok;
 #if EA_ROADTEST
     if (ok && out && g_test == 3 && OnRoad(manager, *out)) { id = SCRAPULANCE; ok = Composition_orig(manager, id, out); }
 #endif
@@ -372,8 +405,9 @@ static bool Composition_hook(void* manager, unsigned id, const Profile** out) {
 }
 static volatile LONG g_mapped;                                                          // how often our containers were asked for
 static bool Mapping_hook(void* manager, unsigned id, const Profile** out) {
-    if (out) for (Bike* b : { &g_warRip, &g_landMover, &g_bigChief, &g_roadBike, &g_guardBike, &g_leaders[0], &g_leaders[1] }) if (b->installed && id == (unsigned)b->id) {
+    if (out) for (Bike* b : { &g_warRip, &g_landMover, &g_bigChief, &g_roadBikes[0], &g_roadBikes[1], &g_roadBikes[2], &g_roadBikes[3], &g_guardBike, &g_leaders[0], &g_leaders[1] }) if (b->installed && id == (unsigned)b->id) {
         static LONG n; if (InterlockedIncrement(&n) <= 40) Say("vehicles: one of the %s asked for", b->name);
+        if (RoadBike(b)) InterlockedIncrement(&g_bikeAsked);
         *out = &b->mapping; return true;
     }
     if (out) for (Truck& t : g_trucks) if (t.installed && id == (unsigned)t.id) {
@@ -386,23 +420,26 @@ static bool Mapping_hook(void* manager, unsigned id, const Profile** out) {
 // the vehicle is there, before the vehicle is made. Ours are not in the list, so their people had bodies only while a car of the game's was near (Pablo 2026-12-26: riders
 // not drawn once the escort car was gone; the game does not bring a destroyed escort back). Ours get what the Dune Vessel's driver has, for as many people as they bring.
 typedef void (*NeedsFn)(void* handler, unsigned entity, uint8_t* info); static NeedsFn Needs_orig;
-static struct Needs { unsigned entity; uint8_t people; const char* name; } g_needs[16]; static int g_nNeeds; static unsigned g_needsAs;
+static struct Needs { unsigned entity; uint8_t people; const char* name; unsigned as; } g_needs[16]; static int g_nNeeds; static unsigned g_needsAs;      // as: the entity of the game's with the same people, 0 = g_needsAs
 static void Needs_hook(void* handler, unsigned entity, uint8_t* info) {                  // info: SSpawnInstanceInfo, +0x54 how many people, +0x55 vehicles
     MorePeople((uint8_t*)handler);
     for (int i = 0; i < g_nNeeds; i++) if (g_needs[i].entity == entity) {
-        Needs_orig(handler, g_needsAs, info);
+        Needs_orig(handler, g_needs[i].as ? g_needs[i].as : g_needsAs, info);
         static LONG n; const bool ok = info[0x54] == 1; if (ok) info[0x54] = g_needs[i].people;
-        if (InterlockedIncrement(&n) <= 30) Say("vehicles: %s brings %d of Scrotus's people%s", g_needs[i].name, g_needs[i].people, ok ? "" : ", but the game's list has no Dune Vessel: their bodies may be missing");
+        if (InterlockedIncrement(&n) <= 30) Say("vehicles: %s brings %d of %s people%s", g_needs[i].name, g_needs[i].people, g_needs[i].as ? "its faction's" : "Scrotus's", ok ? "" : ", but the game's list lacks the vehicle it is to be like: their bodies may be missing");
         return;
     }
     Needs_orig(handler, entity, info);
 }
-static void Brings(uint32_t (*hash)(const char*), const char* entity, uint8_t people, const char* name) {
+static void Brings(uint32_t (*hash)(const char*), const char* entity, uint8_t people, const char* name, const char* as = nullptr) {
     char path[MAX_PATH]; snprintf(path, sizeof path, "%s", entity); if (char* dot = strrchr(path, '.')) *dot = 0;
-    if (g_nNeeds < (int)_countof(g_needs)) g_needs[g_nNeeds++] = { hash(path), people, name };
+    if (g_nNeeds < (int)_countof(g_needs)) g_needs[g_nNeeds++] = { hash(path), people, name, as ? hash(as) : 0u };
 }
 static void Init(SayFn say, uint32_t (*hash)(const char*), uintptr_t composition, uintptr_t mapping, bool on, int test, const char* game, bool (*guarded)(const char* container), uintptr_t convoy, bool convoyBikes, int roadBikes, int leaderTest, bool convoyTrucks, uintptr_t needs) {
-    Say = say; if (test >= 1 && test <= TRUCKS) { g_only = test - 1; test = 1; } else if (test == 10) { g_all = true; test = 1; } else if (test == 9) test = 3; else if (test) test -= 10;      // ini: 1, 2 = that truck, 9 = the draw, 10 = both in turn, 14..18 = the motorcycle's tests (4..8 below)
+    Say = say; if (test >= 1 && test <= TRUCKS) { g_only = test - 1; test = 1; } else if (test == 10) { g_all = true; test = 1; } else if (test == 9) test = 3; else if (test >= 40 && test < 40 + (int)_countof(g_roadBikes)) { g_bikeTest = g_bikeAny = true; g_bikeAs = test - 40; test = 0; }      // every road group is this faction's motorcycles
+    else if (test == 50) { g_bikeTest = g_bikeAny = g_inTurn = true; g_bikeAs = 3; test = 0; }
+    else if (test == 30 || test == 31) { g_bikeTest = true; g_bikeAny = test == 30; test = 0; }      // 30: every road group, 31: only Scrotus's, as in play, asked for again each minute
+    else if (test) test -= 10;      // ini: 30 = the road motorcycles, asked for until they come ([Motorcycles] Road=100); 1, 2 = that truck, 9 = the draw, 10 = both in turn, 14..18 = the motorcycle's tests (4..8 below)
     g_test = test >= 5 ? 4 : test; g_seated = test >= 6; g_buggy = test == 7;
     if (!composition || !mapping) { Say("road trucks: off (the game's tables were not found)"); return; }
     InitializeCriticalSection(&g_lock);
@@ -433,19 +470,19 @@ static void Init(SayFn say, uint32_t (*hash)(const char*), uintptr_t composition
         for (size_t i = 0; i + 4 <= size; i++) for (int k = 0; k < 2; k++) if (!memcmp(d + i, &last[k], 4)) has[k] = true;
         g_ninePlaces = has[0] && has[1]; Say("convoys: places for %d escorts", g_ninePlaces ? 9 : 7);
     }
-    for (Bike* b : { &g_warRip, &g_landMover, &g_bigChief, &g_roadBike, &g_guardBike, &g_leaders[0], &g_leaders[1] }) {
+    for (Bike* b : { &g_warRip, &g_landMover, &g_bigChief, &g_roadBikes[0], &g_roadBikes[1], &g_roadBikes[2], &g_roadBikes[3], &g_guardBike, &g_leaders[0], &g_leaders[1] }) {
         char stem[64]; snprintf(stem, sizeof stem, "%s", b->container); *strrchr(stem, '.') = 0;
         b->id = hash(stem); b->text = { FILE_KEY, b->entity }; b->mapping = { b->id, nullptr, 0, nullptr, 0, &b->text, 1 };
-        b->installed = convoy && there(b->container, b->entity) && guarded(b->container) && (b != &g_roadBike || roadBikes > 0);
+        b->installed = convoy && there(b->container, b->entity) && guarded(b->container) && (!RoadBike(b) || roadBikes > 0);
     }
     g_heightsCars[0] = { CONVOY_LEADER, GAME_TRUCK };                                   // Convoy_hook puts the drawn one there
     for (int i = 0; i < 7; i++) g_heightsCars[i + 1] = { PLAN_SLOTS[i], g_guardBike.installed && i ? g_guardBike.id : GAME_GUARD };      // motorcycles only (Pablo); the first one below, once the riders bring their own bodies
     g_heights.hashes = g_heightsCars; g_heights.nHashes = 8;
     g_bikeShare = roadBikes;
-    g_bikeCars[0] = { LEADER, g_roadBike.id }; g_bikeCars[1] = { SECOND, g_roadBike.id }; g_bikeCars[2] = { THIRD, ESCORT_1 };
-    for (Encounter& e : g_encounters) e.profile = { e.id, nullptr, 0, g_bikeCars, 3, nullptr, 0 };
     for (const Truck& t : g_trucks) if (t.installed && strstr(t.entity, "stinkwheel") == nullptr) Brings(hash, t.entity, strstr(t.entity, "moto") ? 2 : 1, t.name);
-    for (const Bike* b : { &g_roadBike, &g_guardBike }) if (b->installed) Brings(hash, b->entity, 2, b == &g_roadBike ? "a motorcycle on the road" : "a convoy's motorcycle");
+    if (g_guardBike.installed) Brings(hash, g_guardBike.entity, 2, "a convoy's motorcycle");
+    static const char* const bikers[] = { nullptr, ROAD_DIR "a00_en_road_roadkill_stinkwheel_level0", ROAD_DIR "a00_en_road_buzzards_stinkwheel_level1", ROAD_DIR "a00_en_road_gastown_light_02_driver" };
+    for (int i = 0; i < (int)_countof(g_roadBikes); i++) if (g_roadBikes[i].installed) Brings(hash, g_roadBikes[i].entity, 2, i == 0 ? "a motorcycle on the road" : i == 1 ? "Roadkill's motorcycle" : i == 2 ? "the Buzzards' motorcycle" : "Stank Gum's motorcycle", bikers[i]);
     for (const Bike& b : g_leaders) if (b.installed) Brings(hash, b.entity, 1, b.name);
     for (const Bike* b : { &g_warRip, &g_landMover, &g_bigChief }) if (b->installed) Brings(hash, b->entity, 1, b->name);
     if (needs && g_nNeeds) {
@@ -454,7 +491,7 @@ static void Init(SayFn say, uint32_t (*hash)(const char*), uintptr_t composition
         Say("vehicles: the people of %d of ours: %s", g_nNeeds, MH_StatusToString(d));
         if (d == MH_OK && g_guardBike.installed) { g_heightsCars[1].value = g_guardBike.id; g_allBikes = true; }
     } else if (g_nNeeds) Say("vehicles: the game's list of who comes with what was not found: people of ours may lack a body");
-    if (!n && !g_roadBike.installed && !convoy) { Say("road trucks, enemy motorcycles: not installed or off"); return; }
+    if (!n && !AnyRoadBike() && !convoy) { Say("road trucks, enemy motorcycles: not installed or off"); return; }
     MH_STATUS b = MH_CreateHook((LPVOID)mapping, (LPVOID)Mapping_hook, (LPVOID*)&Mapping_orig);
     if (b == MH_OK) b = MH_EnableHook((LPVOID)mapping);
     MH_STATUS a = b;                                                                     // without the mapping our ids mean nothing to the game
@@ -467,7 +504,7 @@ static void Init(SayFn say, uint32_t (*hash)(const char*), uintptr_t composition
     MH_STATUS c = b;
     if (b == MH_OK && convoy) { c = MH_CreateHook((LPVOID)convoy, (LPVOID)Convoy_hook, (LPVOID*)&Convoy_orig); if (c == MH_OK) c = MH_EnableHook((LPVOID)convoy); }
     if (convoy && g_landMover.installed) ShotsInit();
-    Say("enemy motorcycles: in convoys %s, on the road %s (%d%%)", !convoy ? "off" : !g_guardBike.installed ? "not installed" : g_convoyBikes ? MH_StatusToString(c) : "only our own", g_roadBike.installed ? MH_StatusToString(a) : "off", roadBikes);
+    Say("enemy motorcycles: in convoys %s, on the road %s (%d%%; Scrotus %d, Roadkill %d, Buzzards %d, Stank Gum %d)", !convoy ? "off" : !g_guardBike.installed ? "not installed" : g_convoyBikes ? MH_StatusToString(c) : "only our own", AnyRoadBike() ? MH_StatusToString(a) : "off", roadBikes, g_roadBikes[0].installed, g_roadBikes[1].installed, g_roadBikes[2].installed, g_roadBikes[3].installed);
     { int k = 0; for (const Bike& b : g_leaders) k += b.installed; Say("convoy leaders: %d of %d installed%s", k, (int)_countof(g_leaders), leaderTest ? ", TEST: not drawn" : convoyTrucks ? ", also on the game's own routes" : ""); }
     Say("road trucks: %s, %s (%d of %d installed%s)", MH_StatusToString(a), MH_StatusToString(b), n, (int)_countof(g_trucks), test ? ", TEST: every road encounter" : "");
 }
@@ -475,13 +512,13 @@ static void Init(SayFn say, uint32_t (*hash)(const char*), uintptr_t composition
 // tests: the encounter graph's own debug entry for road_scrotus_2 (Start node 314), every 12 s from 70 s after the game's start until our truck is asked for (GOG)
 static void TestFrame() {
     static int asked; static ULONGLONG next; const ULONGLONG now = GetTickCount64();
-    if (!g_test || !Setup_orig || (g_buggy ? asked >= 3 : g_seated ? g_there && g_there() : g_all ? g_mapped >= TRUCKS : g_mapped && g_test != 3)) return;       // asked for is not made: with other enemies about the game may drop it
+    if ((!g_test && !g_bikeTest) || !Setup_orig || (g_bikeTest ? (g_inTurn ? asked >= 30 : g_bikeAny ? g_bikeAsked > 0 : asked >= 5) : g_buggy ? asked >= 3 : g_seated ? g_there && g_there() : g_all ? g_mapped >= TRUCKS : g_mapped && g_test != 3)) return;       // asked for is not made: with other enemies about the game may drop it
     if (g_seated && !(g_playersCar && g_playersCar())) return;
-    if (!next) next = now + (g_seated ? 3000 : 70000);
+    if (!next) next = now + (g_seated ? 3000 : g_bikeTest && !g_bikeAny ? 160000 : 70000);
     if (now < next) return;
     static LONG seen; if (g_all && g_mapped != seen) { seen = g_mapped; next = now + 58000; return; }                              // both in turn: this one is filmed first
     if (g_all) g_only = (int)g_mapped;
-    next = now + (g_test == 3 ? 5000 : g_buggy ? 40000 : 12000); asked++;
+    next = now + (g_test == 3 ? 5000 : g_buggy ? 40000 : g_bikeTest && !g_bikeAny ? 60000 : g_inTurn ? 25000 : 12000); asked++;
     __try {
         void* sp[2] = {};
         if (!((bool (*)(uint64_t, void*))0x1406B8900)(4252045013ull, sp)) { Say("road test: no encounter system"); return; }      // CGameObject::FindOptional, gsr.encounter_system

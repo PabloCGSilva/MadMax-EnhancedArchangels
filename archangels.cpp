@@ -49,7 +49,9 @@
 // EA_ENTERDIAG 1: logs the vehicle interaction graph at work (conditions, entries, exits, interactions, modifiers, screen fades,
 // a 10 ms sampler of the post-effect fade state; GOG only). Written for the Dune Vessel Carrier's cut entry (cutentry1-6,
 // 2026-12-16); the fix itself is "full vehicle entry" below and does not need it.
+#ifndef EA_ENTERDIAG
 #define EA_ENTERDIAG 0
+#endif
 // EA_DOORDIAG 1: the Land Mover's left door opens but is not closed after Max gets in from the left (Pablo, landmover5; the game's
 // cars close it, then Max moves to the driver's seat). Logs, for 7 s after each enter graph / exit: the nodes reached and every
 // animation act and modifier any model gets (CAnimatedModel::DoAct / DoActAndModify, CAnimationRuleSystem::DoAction / SetModifier),
@@ -67,7 +69,7 @@
 #define EA_STEAMDIAG 0
 // EA_RIGLOG 1: telemetry of the six-wheel trucks (wheels, axles, drawn parts, crane hook, blade contacts); with 0 its hooks stay out.
 #define EA_RIGLOG 0
-#define EA_VERSION "0.9.5-beta1"
+#define EA_VERSION "0.9.6-beta1"
 
 // ---------------------------------------------------------------- logging --
 static char g_logPath[MAX_PATH] = "EnhancedArchangels.log";
@@ -359,7 +361,9 @@ static uint32_t Jenkins(const char* str) {
 }
 
 // ------------------------ the motorcycle, the horn, the War Rig's tanker --
+#ifndef EA_PERF
 #define EA_PERF 0                                        // (test builds)
+#endif
 #include "perf.h"
 #include "moto/moto.h"
 #include "horn/horn.h"
@@ -534,7 +538,7 @@ static void InstallRoad() {
     road::Init(LogLine, Jenkins, g_sigs[SIG_ROADCARS].resolved, g_sigs[SIG_CARFILE].resolved, GetPrivateProfileIntA("Road", "Trucks", 1, ini) != 0,
         EA_ROADTEST ? GetPrivateProfileIntA("Road", "Test", 0, ini) : 0, folder, IsOwnContainer,
         road::FindGame(moto::A ? moto::A->stamp : 0),                      // ResolveConvoysCompositionCritical
-        GetPrivateProfileIntA("Motorcycles", "Convoys", 0, ini) != 0, GetPrivateProfileIntA("Motorcycles", "Road", 0, ini), GetPrivateProfileIntA("Tests", "ConvoyLeader", 0, ini),
+        GetPrivateProfileIntA("Motorcycles", "Convoys", 0, ini) != 0, GetPrivateProfileIntA("Motorcycles", "Road", 25, ini), GetPrivateProfileIntA("Tests", "ConvoyLeader", 0, ini),
         GetPrivateProfileIntA("Convoys", "Trucks", 1, ini) != 0, g_sigs[SIG_CARNEEDS].resolved);
     paint::g_enemys = road::LeaderPaint;
     again::Init(LogLine, moto::A ? moto::A->stamp : 0, GetPrivateProfileIntA("Tests", "ConvoyAgain", -1, ini));
@@ -1655,6 +1659,9 @@ static OwnCar g_cars[] = {
     { "road Skullbox with scrap", "a00_en_road_scrotus_skullbox_scrap.ee", nullptr },
     // the motorcycle with an enemy on it (tools/carbodies/build_moto_enemy.py)
     { "enemy motorcycle", "a00_en_road_scrotus_moto.ee", nullptr },
+    { "Roadkill motorcycle", "a00_en_road_roadkill_moto.ee", nullptr },
+    { "Buzzards motorcycle", "a00_en_road_buzzards_moto.ee", nullptr },
+    { "Stank Gum motorcycle", "a00_en_road_gastown_moto.ee", nullptr },
     { "convoy motorcycle", "scrotus_moto_1boarder.ee", nullptr },
     { "convoy Skullbox", "a00_ac_convoy_leader_skullbox.ee", nullptr },
     { "convoy Rustlung with fuel", "a00_ac_convoy_leader_rustlung.ee", nullptr },
@@ -1682,6 +1689,9 @@ static OwnCar* OwnCarLoading(const void* loader) {
 }
 
 static bool UpdateCached_hook(void* loader, unsigned revision, unsigned ext, const char* name, const unsigned char* data, unsigned size) {
+#if EA_PERF
+    perf::Load perfLoad((const char*)loader + 8, size);
+#endif
     OwnCar* c = revision ? OwnCarLoading(loader) : nullptr;
     if (!c) return UpdateCached_orig(loader, revision, ext, name, data, size);
     if (InterlockedIncrement(&c->loads) == 1) LogLine("%s: its container is loading from the dropzone (revision %u)", c->name, revision);
